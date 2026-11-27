@@ -294,6 +294,16 @@ test('stepRetryingNetwork: three drops in a row fail, naming the last log', () =
   assert.equal(calls.length, 3);
 });
 
+// The static-hosting CLI probes its component with `convex run` and throws
+// the error away, so a dropped connection there reads only as "Could not
+// reach component" (27 Nov 2026: two probes hung 72s in all, minutes after
+// the functions deployed fine, and the website upload failed main).
+test('stepRetryingNetwork: the website upload not reaching its component goes again', () => {
+  const { io, calls } = fakeIo([{ status: 1, output: 'Could not reach component "staticHosting" or "selfHosting". Deploy the Convex backend first and ensure --component matches the name in convex.config.ts.\n' }, { status: 0 }]);
+  steps.stepRetryingNetwork('Uploading the website', '/opt/node/bin/npx', ['static-hosting', 'upload'], {}, { ...io, sleep: () => {} });
+  assert.equal(calls.length, 2);
+});
+
 test('stepRetryingNetwork: any other failure fails at once, with no wait', () => {
   const { io, calls } = fakeIo([{ status: 1, output: 'convex/threads.ts:12: Type error: x is not assignable\n' }]);
   assert.throws(() => steps.stepRetryingNetwork('Deploying the Convex functions', '/opt/node/bin/npx', [], {}, { ...io, sleep: () => assert.fail('no wait') }), /failed/);
