@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { tmpDir } from '../helpers/fakes.ts';
+import { tmpDir } from '../helpers/tmp.ts';
 
 // A .mjs with no types, so imported by URL (typed any) rather than by name.
 const steps = await import(pathToFileURL(path.join(import.meta.dirname, '..', '..', 'scripts', 'deploy-steps.mjs')).href);
@@ -294,12 +294,11 @@ test('stepRetryingNetwork: three drops in a row fail, naming the last log', () =
   assert.equal(calls.length, 3);
 });
 
-// The static-hosting CLI probes its component with `convex run` and throws
-// the error away, so a dropped connection there reads only as "Could not
-// reach component" (27 Nov 2026: two probes hung 72s in all, minutes after
-// the functions deployed fine, and the website upload failed main).
-test('stepRetryingNetwork: the website upload not reaching its component goes again', () => {
-  const { io, calls } = fakeIo([{ status: 1, output: 'Could not reach component "staticHosting" or "selfHosting". Deploy the Convex backend first and ensure --component matches the name in convex.config.ts.\n' }, { status: 0 }]);
+test('stepRetryingNetwork: website upload retries when static-hosting cannot reach its component', () => {
+  const { io, calls } = fakeIo([
+    { status: 1, output: 'Could not reach component "staticHosting" or "selfHosting". Deploy the Convex backend first.\n' },
+    { status: 0 },
+  ]);
   steps.stepRetryingNetwork('Uploading the website', '/opt/node/bin/npx', ['static-hosting', 'upload'], {}, { ...io, sleep: () => {} });
   assert.equal(calls.length, 2);
 });
