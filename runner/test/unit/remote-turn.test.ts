@@ -57,10 +57,12 @@ for (const tryOnly of [false, true]) test(tryOnly ? 'an updater skips a busy che
   // start, so this is a TERM during the wait.
   await new Promise((r) => setTimeout(r, 500));
   run.kill('SIGTERM');
-  // 20 s, not 5: a run left waiting on the lock never ends, so this still
-  // catches that, and a busy Mac (load 25) took over 5 s to reap a quick one.
-  const code = await Promise.race([closed, new Promise<'late'>((r) => setTimeout(() => r('late'), 20_000))]);
-  assert.notEqual(code, 'late', 'still going 20 s after TERM');
+  // 60 s, not 5: a run left waiting on the lock never ends (the holder
+  // sleeps 300 s), so this still catches that, and a busy Mac took over 5 s
+  // to reap a quick one, then over 20 s during a runner update's full unit
+  // run beside other threads (3 Dec 2026).
+  const code = await Promise.race([closed, new Promise<'late'>((r) => setTimeout(() => r('late'), 60_000))]);
+  assert.notEqual(code, 'late', 'still going 60 s after TERM');
   assert.equal(code, 143, stderr);
   assert.ok(!fs.existsSync(called), `reached the host: ${fs.existsSync(called) ? fs.readFileSync(called, 'utf8') : ''}`);
 });
