@@ -13,10 +13,9 @@ import { closedTmpParent } from '../helpers/closed-tmp.ts';
 // These run Mike's build-host scripts for a Linux or Mac box with a stand-in
 // df and du on PATH, so there is nothing on Windows to run them against.
 const test = testSkippedOnWindows("desktop/scripts/remote.sh and trim-remote-cache.sh are for a Linux or Mac build host, and the tests fake df and du with bash scripts on PATH");
-// The runs that go through to the host's guard need ps (perf-children.pl
-// finds the guardian with it). A sandboxed thread's shell may not run ps at
-// all (macOS Seatbelt: "Operation not permitted"); there these skip, saying
-// so, and the runner's update check, which has ps, still runs them.
+// The runs that invoke remote.sh need ps (perf-children.pl finds the guardian
+// with it). A sandboxed shell (macOS Seatbelt) can't run ps at all; skip only
+// those four tests there while running them everywhere ps works.
 const psRuns = process.platform === 'win32' || spawnSync('ps', ['-o', 'pid=', '-p', String(process.pid)]).status === 0;
 const needsPs = { skip: !psRuns && "ps can't run here (a sandboxed shell): the host's guard finds its guardian with ps" };
 

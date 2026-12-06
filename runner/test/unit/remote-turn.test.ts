@@ -42,8 +42,15 @@ for (const tryOnly of [false, true]) test(tryOnly ? 'an updater skips a busy che
   // close, not exit: it waits for everything holding the run's stderr, so a
   // lock waiter left behind (still holding it) fails this too (Codex).
   const closed = new Promise<number | null>((r) => run.on('close', (code) => r(code)));
+  const race = (ms: number) => {
+    let timer: ReturnType<typeof setTimeout>;
+    return Promise.race([
+      closed,
+      new Promise<'late'>((r) => { timer = setTimeout(() => r('late'), ms); timer.unref(); }),
+    ]).finally(() => clearTimeout(timer));
+  };
   if (tryOnly) {
-    const code = await Promise.race([closed, new Promise<'late'>((r) => setTimeout(() => r('late'), 5000))]);
+    const code = await race(5000);
     assert.equal(code, 75, stderr);
     assert.ok(!fs.existsSync(called), 'a deferred updater never contacts the host');
     return;
@@ -59,9 +66,9 @@ for (const tryOnly of [false, true]) test(tryOnly ? 'an updater skips a busy che
   run.kill('SIGTERM');
   // 60 s, not 5: a run left waiting on the lock never ends (the holder
   // sleeps 300 s), so this still catches that, and a busy Mac took over 5 s
-  // to reap a quick one, then over 20 s during a runner update's full unit
-  // run beside other threads (3 Dec 2026).
-  const code = await Promise.race([closed, new Promise<'late'>((r) => setTimeout(() => r('late'), 60_000))]);
+  // to reap a quick one, then over 20 s during a full unit run beside other
+  // threads.
+  const code = await race(60_000);
   assert.notEqual(code, 'late', 'still going 60 s after TERM');
   assert.equal(code, 143, stderr);
   assert.ok(!fs.existsSync(called), `reached the host: ${fs.existsSync(called) ? fs.readFileSync(called, 'utf8') : ''}`);

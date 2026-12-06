@@ -208,11 +208,8 @@ const fileItself = (d) => d.nesting === 0 && d.entryFile === undefined && (d.lin
 const passedFiles = new Set();
 const failedFiles = new Set();
 const failedTests = [];
-stream.on('test:complete', (d) => {
-  if (fileItself(d) && d.details?.passed && !stopped.signal.aborted) passedFiles.add(key(d.file));
-});
 const runFiles = new Set(order.map(([f]) => key(f)));
-const failed = (file) => {
+const recordFail = (file) => {
   failedFiles.add(file);
   if (!failFast) return;
   process.exitCode = 1;
@@ -222,6 +219,11 @@ const failed = (file) => {
   // After this event's other listeners (the reporters) have it.
   queueMicrotask(() => stopped.abort());
 };
+stream.on('test:complete', (d) => {
+  if (!fileItself(d) || stopped.signal.aborted) return;
+  if (d.details?.passed) passedFiles.add(key(d.file));
+  else if (d.details?.passed === false) recordFail(key(d.file));
+});
 stream.on('test:fail', (d) => {
   if (typeof d.file !== 'string' || d.todo !== undefined || stopped.signal.aborted) return;
   if (!fileItself(d) && !failedTests.includes(d.name)) failedTests.push(d.name);
@@ -231,10 +233,7 @@ stream.on('test:fail', (d) => {
   // run was given, and the test file's own test:complete says it failed.
   const file = key(d.entryFile ?? d.file);
   if (d.entryFile === undefined && !runFiles.has(file)) return;
-  failed(file);
-});
-stream.on('test:complete', (d) => {
-  if (fileItself(d) && d.details?.passed === false && !stopped.signal.aborted) failed(key(d.file));
+  recordFail(file);
 });
 process.on('exit', () => {
   if (failFast && failedFiles.size > 0) {
