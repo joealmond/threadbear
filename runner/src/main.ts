@@ -46,6 +46,7 @@ import { askAboutLateCards, findTour, type LateCards, type ReleaseTour } from '.
 import { Scheduler, scheduleMethods } from './schedules.ts';
 import { StuckJobs } from './stuck-jobs.ts';
 import { FrozenClis } from './frozen-cli.ts';
+import { RunawayMemory } from './runaway-memory.ts';
 import { KeepAwake } from './keep-awake.ts';
 import { experimentOn } from './experiments.ts';
 import { AgentArchive, ARCHIVE_EXPERIMENT, ARCHIVE_MCP_NAME, archiveMcpServer, archiveMethods } from './agent-archive.ts';
@@ -1175,6 +1176,8 @@ async function main(): Promise<void> {
   const stuckJobs = new StuckJobs({ host: runner, clock: realClock, log, home: cfg.home });
   // A CLI frozen on something only a person can answer says so in its thread.
   const frozenClis = new FrozenClis({ host: runner, clock: realClock, log, machine: cfg.sync.name ?? defaultRunnerName() });
+  // A program a thread started that uses more memory than this Mac has is stopped.
+  const runawayMemory = new RunawayMemory({ host: runner, clis: () => registry.authorizationEntries(), clock: realClock, log });
   // Keeps the Mac out of idle sleep while threads work, unless Settings
   // turns it off (read each sweep, so the switch needs no restart).
   const keepAwake = new KeepAwake({ busy: () => runner.workingThreads(), on: () => cfg.keepAwake, clock: realClock, log });
@@ -3240,6 +3243,7 @@ async function main(): Promise<void> {
     if (!copyOfReal && !box) librarian.start();
     stuckJobs.start();
     frozenClis.start();
+    runawayMemory.start();
     keepAwake.start();
     macScreen?.start();
     connectors.start();
@@ -3387,6 +3391,7 @@ async function main(): Promise<void> {
     memorySync.stop();
     vaultRules?.stop();
     stuckJobs.stop();
+    runawayMemory.stop();
     frozenClis.stop();
     macScreen?.stop();
     keepAwake.stop();
