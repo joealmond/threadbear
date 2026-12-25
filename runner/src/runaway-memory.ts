@@ -1,5 +1,4 @@
 import os from 'node:os';
-import path from 'node:path';
 import { execFile } from 'node:child_process';
 import type { Clock, TimerHandle } from './clock.ts';
 import type { Logger } from './log.ts';
@@ -130,7 +129,7 @@ function message(proc: Proc, bytes: number, limit: number): string {
   return [
     `Threadbear stopped a program this thread or one of its sub-agents started: it was using ${gb(bytes)} GB of memory and this computer has ${gb(limit)} GB. Nothing else was stopped.`,
     '',
-    `- ${path.basename(proc.name)}, process ${proc.pid}, started ${proc.started}`,
+    `- ${proc.name}, process ${proc.pid}, started ${proc.started}`,
     '',
     "Find what made it grow before running it again. In a Node test the usual cause is a failed assert.equal or assert.deepEqual on a page element or another very large value: Node's description of the difference needs memory by the square of its length. Compare something small instead, such as assert.ok(!element) or the element's text.",
   ].join('\n');
@@ -145,8 +144,9 @@ export function parseTop(text: string): Map<number, number> {
 
 export function realProbe(): MemoryProbe {
   return {
+    // ucomm, as comm is what a program calls itself: npm puts its arguments there.
     async processes() {
-      const text = await run('/bin/ps', ['-axo', 'pid=,ppid=,rss=,lstart=,comm=']);
+      const text = await run('/bin/ps', ['-axo', 'pid=,ppid=,rss=,lstart=,ucomm=']);
       return [...text.matchAll(/^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+\s+\S+\s+\S+\s+\S+\s+\S+)\s+(.*?)\s*$/gm)].map((m) => ({ pid: Number(m[1]), ppid: Number(m[2]), rss: Number(m[3]) * 1024, started: m[4], name: m[5] }));
     },
     async footprints(pids) {

@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
+import path from 'node:path';
 import { makeHarness } from '../helpers/fakes.ts';
 import { nullLogger } from '../../src/log.ts';
 import { RunawayMemory, parseTop, realProbe, type MemoryProbe, type Proc } from '../../src/runaway-memory.ts';
@@ -39,8 +40,8 @@ function setUp() {
   // A thread's CLI, its shell and the test under it, as on 25 Dec 2026.
   probe.procs = [
     { pid: 100, ppid: 1, rss: 0.25 * GB, started: 'Mon', name: 'claude' },
-    { pid: 101, ppid: 100, rss: 0.01 * GB, started: 'Mon', name: '/bin/zsh' },
-    { pid: 102, ppid: 101, rss: 8.5 * GB, started: 'Mon', name: '/opt/bin/node' },
+    { pid: 101, ppid: 100, rss: 0.01 * GB, started: 'Mon', name: 'zsh' },
+    { pid: 102, ppid: 101, rss: 8.5 * GB, started: 'Mon', name: 'node' },
     { pid: 200, ppid: 1, rss: 9 * GB, started: 'Mon', name: 'the user\'s own' },
   ];
   const told = () => h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner').map((e) => String(e.text));
@@ -130,14 +131,14 @@ test("top's sizes are read in every unit it prints, with its marks for growing a
   assert.deepEqual([...parseTop(text)], [[88730, 187 * GB], [25940, 2407 * 1024 ** 2], [14875, 2752 * 1024], [9, 512]]);
 });
 
-test('on a real Mac a program is listed with its parent, measured and stopped', { skip: process.platform !== 'darwin' }, async () => {
-  const child = spawn(process.execPath, ['-e', 'globalThis.kept = Buffer.alloc(200 * 1024 ** 2, 1); console.log("ready"); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'ignore'] });
+test('on a real Mac a program is listed with its parent and without its arguments, measured and stopped', { skip: process.platform !== 'darwin' }, async () => {
+  const child = spawn(process.execPath, ['-e', 'process.title = "npm exec tool --token=made-up"; globalThis.kept = Buffer.alloc(200 * 1024 ** 2, 1); console.log("ready"); setInterval(() => {}, 1000)'], { stdio: ['ignore', 'pipe', 'ignore'] });
   try {
     await once(child.stdout, 'data');
     const probe = realProbe();
     const row = (await probe.processes()).find((p) => p.pid === child.pid);
     assert.equal(row?.ppid, process.pid);
-    assert.equal(row!.name, process.execPath);
+    assert.equal(row!.name, path.basename(process.execPath));
     assert.ok(Math.abs(Date.parse(row!.started) - Date.now()) < 60_000, row!.started);
     assert.ok(row!.rss > 100 * 1024 ** 2, `rss ${row!.rss}`);
     const used = (await probe.footprints([child.pid!])).get(child.pid!)!;
