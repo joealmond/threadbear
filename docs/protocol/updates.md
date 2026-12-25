@@ -974,9 +974,11 @@ So on a Mac, every 15 seconds the runner (runaway-memory.ts) lists what runs
 under its threads' CLIs. A program with 1 GB or more in RAM is measured with
 macOS's `top`, which counts squeezed and swapped memory too. One using more than
 the Mac's whole memory is ended (SIGKILL), only that process, and its thread gets
-a message naming it, how much it used and the usual cause. The CLI itself is
-never ended, nor anything the thread's CLI isn't a parent of, such as a program
-whose own parent has exited.
+a message with its name (not its arguments, which can hold a secret), how much it
+used and the usual cause. Measuring takes seconds, so it's ended only if it is
+still the same program (by start time) under the CLI of a thread that isn't
+archived. The CLI itself is never ended. Not found: a program whose own parent has
+exited, and one macOS has squeezed below 1 GB in RAM.
 
 ### A dialog on a Mac's screen
 

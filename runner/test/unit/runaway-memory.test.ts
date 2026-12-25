@@ -13,14 +13,18 @@ class FakeProbe implements MemoryProbe {
   used = new Map<number, number>();
   asked: number[][] = [];
   killed: number[] = [];
+  duringMeasuring = () => {};
+  refuse = new Set<number>();
   async processes() {
     return this.procs;
   }
   async footprints(pids: number[]) {
     this.asked.push(pids);
+    this.duringMeasuring();
     return this.used;
   }
   kill(pid: number) {
+    if (this.refuse.has(pid)) throw new Error('kill ESRCH');
     this.killed.push(pid);
   }
 }
@@ -34,13 +38,13 @@ function setUp() {
   const check = new RunawayMemory({ host: h.runner, clis: () => clis, clock: h.clock, log: nullLogger, limit: 48 * GB, probe });
   // A thread's CLI, its shell and the test under it, as on 25 Dec 2026.
   probe.procs = [
-    { pid: 100, ppid: 1, rss: 0.25 * GB, command: 'claude' },
-    { pid: 101, ppid: 100, rss: 0.01 * GB, command: '/bin/zsh -c npm test' },
-    { pid: 102, ppid: 101, rss: 8.5 * GB, command: 'node --test notes.test.ts' },
-    { pid: 200, ppid: 1, rss: 9 * GB, command: 'a program of the user' },
+    { pid: 100, ppid: 1, rss: 0.25 * GB, started: 'Mon', name: 'claude' },
+    { pid: 101, ppid: 100, rss: 0.01 * GB, started: 'Mon', name: '/bin/zsh' },
+    { pid: 102, ppid: 101, rss: 8.5 * GB, started: 'Mon', name: '/opt/bin/node' },
+    { pid: 200, ppid: 1, rss: 9 * GB, started: 'Mon', name: 'the user\'s own' },
   ];
   const told = () => h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner').map((e) => String(e.text));
-  return { probe, check, told };
+  return { h, thread, clis, probe, check, told };
 }
 
 test('a program using more memory than the computer has is stopped by itself, and its thread told', async () => {
@@ -50,7 +54,7 @@ test('a program using more memory than the computer has is stopped by itself, an
   assert.deepEqual(probe.killed, [102]);
   assert.equal(told().length, 1);
   assert.match(told()[0], /187 GB/);
-  assert.match(told()[0], /node --test notes\.test\.ts/);
+  assert.match(told()[0], /- node, process 102\b/);
 });
 
 test('a program the threads did not start is never measured or stopped', async () => {
@@ -78,6 +82,42 @@ test("a thread's own CLI is not stopped", async () => {
   assert.deepEqual(probe.killed, []);
 });
 
+for (const [what, change] of [
+  ['its number went to another program', (s: ReturnType<typeof setUp>) => (s.probe.procs = s.probe.procs.map((p) => (p.pid === 102 ? { ...p, started: 'Tue' } : p)))],
+  ["the thread's CLI ended", (s: ReturnType<typeof setUp>) => void s.clis.pop()],
+  ['the thread was archived', (s: ReturnType<typeof setUp>) => s.h.runner.update({ threadId: s.thread.id, archived: true })],
+] as const) {
+  test(`nothing is stopped when ${what} while it was measured`, async () => {
+    const s = setUp();
+    s.probe.used = new Map([[102, 187 * GB]]);
+    s.probe.duringMeasuring = () => void change(s);
+    await s.check.sweep();
+    assert.deepEqual(s.probe.asked, [[102]]);
+    assert.deepEqual(s.probe.killed, []);
+    assert.deepEqual(s.told(), []);
+  });
+}
+
+test("a CLI the runner uses for itself, not a thread's, is not looked under", async () => {
+  const { clis, probe, check } = setUp();
+  clis[0].threadId = 'commands:claude-3';
+  await check.sweep();
+  assert.deepEqual(probe.asked, []);
+});
+
+test('one program that cannot be stopped does not save the next', async () => {
+  const { probe, check, told } = setUp();
+  probe.procs.push({ pid: 103, ppid: 101, rss: 8 * GB, started: 'Mon', name: 'node' });
+  probe.used = new Map([[102, 187 * GB], [103, 90 * GB]]);
+  for (const [stuck, other] of [[102, 103], [103, 102]]) {
+    probe.killed = [];
+    probe.refuse = new Set([stuck]);
+    await check.sweep();
+    assert.deepEqual(probe.killed, [other]);
+  }
+  assert.equal(told().length, 2);
+});
+
 test('nothing is measured while every program is small', async () => {
   const { probe, check } = setUp();
   probe.procs[2].rss = 0.5 * GB;
@@ -97,6 +137,8 @@ test('on a real Mac a program is listed with its parent, measured and stopped', 
     const probe = realProbe();
     const row = (await probe.processes()).find((p) => p.pid === child.pid);
     assert.equal(row?.ppid, process.pid);
+    assert.equal(row!.name, process.execPath);
+    assert.ok(Math.abs(Date.parse(row!.started) - Date.now()) < 60_000, row!.started);
     assert.ok(row!.rss > 100 * 1024 ** 2, `rss ${row!.rss}`);
     const used = (await probe.footprints([child.pid!])).get(child.pid!)!;
     assert.ok(used > 200 * 1024 ** 2 && used < 1024 ** 3, `footprint ${used}`);
