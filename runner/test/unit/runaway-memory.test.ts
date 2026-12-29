@@ -12,11 +12,13 @@ const GB = 1024 ** 3;
 class FakeProbe implements MemoryProbe {
   procs: Proc[] = [];
   used = new Map<number, number>();
+  listed = 0;
   asked: number[][] = [];
   killed: number[] = [];
   duringMeasuring = () => {};
   refuse = new Set<number>();
   async processes() {
+    this.listed++;
     return this.procs;
   }
   async footprints(pids: number[]) {
@@ -24,7 +26,7 @@ class FakeProbe implements MemoryProbe {
     this.duringMeasuring();
     return this.used;
   }
-  kill(pid: number) {
+  kill({ pid }: Proc) {
     if (this.refuse.has(pid)) throw new Error('kill ESRCH');
     this.killed.push(pid);
   }
@@ -36,7 +38,8 @@ function setUp() {
   const { thread } = h.runner.create({ text: 'Run the tests', accountId: 'claude-3' });
   h.adapter.last.init();
   const clis = [{ pid: 100, threadId: thread.id }];
-  const check = new RunawayMemory({ host: h.runner, clis: () => clis, clock: h.clock, log: nullLogger, limit: 48 * GB, probe });
+  const experiment = { on: true };
+  const check = new RunawayMemory({ on: () => experiment.on, host: h.runner, clis: () => clis, clock: h.clock, log: nullLogger, limit: 48 * GB, probe });
   // A thread's CLI, its shell and the test under it, as on 25 Dec 2026.
   probe.procs = [
     { pid: 100, ppid: 1, rss: 0.25 * GB, started: 'Mon', name: 'claude' },
@@ -45,7 +48,7 @@ function setUp() {
     { pid: 200, ppid: 1, rss: 9 * GB, started: 'Mon', name: 'the user\'s own' },
   ];
   const told = () => h.events(thread.id).filter((e) => e.type === 'user.message' && e.origin === 'runner').map((e) => String(e.text));
-  return { h, thread, clis, probe, check, told };
+  return { h, thread, clis, experiment, probe, check, told };
 }
 
 test('a program using more memory than the computer has is stopped by itself, and its thread told', async () => {
@@ -56,6 +59,37 @@ test('a program using more memory than the computer has is stopped by itself, an
   assert.equal(told().length, 1);
   assert.match(told()[0], /187 GB/);
   assert.match(told()[0], /- node, process 102\b/);
+});
+
+test('with the experiment off nothing is listed, measured or stopped, and turning it on needs no restart', async () => {
+  const { experiment, probe, check } = setUp();
+  probe.used = new Map([[102, 187 * GB]]);
+  experiment.on = false;
+  await check.sweep();
+  assert.equal(probe.listed, 0);
+  assert.deepEqual(probe.killed, []);
+  experiment.on = true;
+  await check.sweep();
+  assert.deepEqual(probe.killed, [102]);
+});
+
+test('start() looks every 15 seconds until stopped, so the experiment can be switched on later', { skip: process.platform !== 'darwin' }, async () => {
+  const { h, experiment, probe, check } = setUp();
+  probe.used = new Map([[102, 187 * GB]]);
+  const wait15s = async () => {
+    h.clock.advance(15_000);
+    await new Promise((r) => setImmediate(r));
+  };
+  experiment.on = false;
+  check.start();
+  await wait15s();
+  assert.deepEqual(probe.killed, []);
+  experiment.on = true;
+  await wait15s();
+  assert.deepEqual(probe.killed, [102]);
+  check.stop();
+  await wait15s();
+  assert.deepEqual(probe.killed, [102]);
 });
 
 test('a program the threads did not start is never measured or stopped', async () => {
@@ -86,7 +120,13 @@ test("a thread's own CLI is not stopped", async () => {
 for (const [what, change] of [
   ['its number went to another program', (s: ReturnType<typeof setUp>) => (s.probe.procs = s.probe.procs.map((p) => (p.pid === 102 ? { ...p, started: 'Tue' } : p)))],
   ["the thread's CLI ended", (s: ReturnType<typeof setUp>) => void s.clis.pop()],
+  ['the experiment was switched off', (s: ReturnType<typeof setUp>) => (s.experiment.on = false)],
   ['the thread was archived', (s: ReturnType<typeof setUp>) => s.h.runner.update({ threadId: s.thread.id, archived: true })],
+  // Its CLI is on its way out, and a message would wake it.
+  ['the thread was hibernated', (s: ReturnType<typeof setUp>) => s.h.runner.update({ threadId: s.thread.id, snoozedUntil: new Date(s.h.clock.now() + 3_600_000).toISOString() })],
+  // Ended and not yet reaped, or it let the memory go.
+  ['it let go of its memory', (s: ReturnType<typeof setUp>) => (s.probe.procs = s.probe.procs.map((p) => (p.pid === 102 ? { ...p, rss: 0 } : p)))],
+  ['the runner was stopping', (s: ReturnType<typeof setUp>) => s.check.stop()],
 ] as const) {
   test(`nothing is stopped when ${what} while it was measured`, async () => {
     const s = setUp();
@@ -98,6 +138,17 @@ for (const [what, change] of [
     assert.deepEqual(s.told(), []);
   });
 }
+
+test('told while a card waits on the user, the message goes after the turn, so the card stays', async () => {
+  const { h, thread, probe, check, told } = setUp();
+  probe.used = new Map([[102, 187 * GB]]);
+  const { rec } = h.runner.threads.get(thread.id)!;
+  rec.status = 'waiting';
+  await check.sweep();
+  assert.deepEqual(probe.killed, [102]);
+  assert.deepEqual(told(), []);
+  assert.deepEqual(rec.queue.map((q) => q.wakeReason), ['A program used too much memory']);
+});
 
 test("a CLI the runner uses for itself, not a thread's, is not looked under", async () => {
   const { clis, probe, check } = setUp();
@@ -144,7 +195,10 @@ test('on a real Mac a program is listed with its parent and without its argument
     const used = (await probe.footprints([child.pid!])).get(child.pid!)!;
     assert.ok(used > 200 * 1024 ** 2 && used < 1024 ** 3, `footprint ${used}`);
     const gone = once(child, 'exit');
-    probe.kill(child.pid!);
+    // Not when its number has gone to a program started at another time.
+    assert.throws(() => probe.kill({ ...row!, started: 'Mon Jan  1 00:00:00 2024' }), /no longer/);
+    assert.equal(child.exitCode ?? child.signalCode, null);
+    probe.kill(row!);
     assert.equal((await gone)[1], 'SIGKILL');
   } finally {
     child.kill('SIGKILL');
