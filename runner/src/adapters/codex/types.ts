@@ -62,7 +62,7 @@ export type UserInputItem =
 // skills/list (only the fields the runner reads).
 export type SkillsListResponse = { data?: { cwd?: string; skills?: { name?: string; description?: string; shortDescription?: string; path?: string; scope?: string; enabled?: boolean }[] }[] };
 
-type DynamicToolFunctionSpec = { type: 'function'; name: string; description: string; inputSchema: unknown };
+type DynamicToolFunctionSpec = { type: 'function'; name: string; description: string; inputSchema: unknown; deferLoading?: boolean };
 export type DynamicToolSpec = { type: 'namespace'; name: string; description: string; tools: DynamicToolFunctionSpec[] };
 
 export type ThreadStartParams = {

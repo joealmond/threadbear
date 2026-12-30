@@ -5,9 +5,10 @@
     "total": 58074
   },
   "codex": {
-    "instructions": 2263,
+    "instructions": 2887,
     "tools": 54166,
-    "total": 56429
+    "total": 57053,
+    "upFront": 46706
   },
   "worktreeInstructions": 654,
   "perTool": {

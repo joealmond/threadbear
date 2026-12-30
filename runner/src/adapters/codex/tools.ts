@@ -43,6 +43,28 @@ export const NAMESPACE_DESCRIPTION =
   "Tools that manage Threadbear, the app the user runs agent threads in, which this thread runs in: threads, schedules, projects, show_options, pin and show_panel for showing the user things, and end_turn to finish every turn.";
 export const NAMESPACE_DESCRIPTION_MAX = 1024;
 
+// Codex lists these to the model only when it looks them up, so a thread
+// starts lighter: each with what the thread is told it's for. A tool not
+// named here is always listed.
+const RARE_TOOLS: Record<string, string> = {
+  show_panel: 'open a panel or Usage',
+  list_schedules: "what's set for later",
+  update_schedule: 'change one',
+  delete_schedule: 'cancel one',
+  create_project: 'set one up',
+  leave_project: 'take a thread out',
+  list_accounts: 'logins, room left',
+  update_thread: 'rename, archive, snooze',
+  move_thread: 'work in another folder from now on',
+  interrupt_thread: 'stop one',
+  delete_thread: 'for good',
+};
+// why: in the namespace's description, as a resume doesn't send the developer
+// instructions' guidance again. By name, as a search by topic also finds the
+// connectors' tools, and Codex cuts the middle out of a long answer.
+const rareToolsLine = (names: string[]) =>
+  ` These are yours too, only not listed up front: ${names.map((n) => `${n} (${RARE_TOOLS[n]})`).join(', ')}. When a request fits one, look up that one name among all your tools (not its topic) and call it, before you answer or do it another way; never say one is missing, or that it is done, without that.`;
+
 // Said as developer instructions at thread/start, next to the thread's
 // projects brief: the same guidance Claude threads get in the MCP server's
 // instructions.
@@ -72,12 +94,19 @@ export function toolGuidance(tools: ToolDefinition[]): string {
 // The tools as one dynamic-tool namespace, with JSON Schema from zod.
 export function dynamicToolSpecs(tools: ToolDefinition[]): DynamicToolSpec[] {
   if (!tools.length) return [];
+  const rare = tools.filter((t) => Object.hasOwn(RARE_TOOLS, t.name)).map((t) => t.name);
   return [
     {
       type: 'namespace',
       name: NAMESPACE,
-      description: NAMESPACE_DESCRIPTION,
-      tools: tools.map((t) => ({ type: 'function', name: t.name, description: t.description, inputSchema: jsonSchema(t) })),
+      description: NAMESPACE_DESCRIPTION + (rare.length ? rareToolsLine(rare) : ''),
+      tools: tools.map((t) => ({
+        type: 'function',
+        name: t.name,
+        description: t.description,
+        inputSchema: jsonSchema(t),
+        ...(rare.includes(t.name) ? { deferLoading: true } : {}),
+      })),
     },
   ];
 }

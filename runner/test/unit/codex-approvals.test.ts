@@ -16,7 +16,7 @@ import {
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { dynamicToolSpecs, NAMESPACE_DESCRIPTION_MAX, type ToolDefinition } from '../../src/adapters/codex/tools.ts';
+import { dynamicToolSpecs, NAMESPACE_DESCRIPTION, NAMESPACE_DESCRIPTION_MAX, type ToolDefinition } from '../../src/adapters/codex/tools.ts';
 import { buildThreadbearTools } from '../../src/threadbear-mcp.ts';
 import { nullLogger } from '../../src/log.ts';
 import { PATCH_FOLDER_REFUSED } from '../../src/code-writes.ts';
@@ -976,6 +976,37 @@ test('every threadbear tool converts to a dynamic tool with a JSON Schema', () =
   }
   assert.ok(ns.tools.some((t) => t.name === 'delete_thread'));
   assert.deepEqual(dynamicToolSpecs([]), []);
+});
+
+test('a Codex thread loads exactly the rarely used threadbear tools on demand, and is told their names', () => {
+  const stub = () => new Proxy({}, { get: () => () => undefined }) as never;
+  // Every switch on: a tool missing from the list below is one that must stay loaded.
+  const tools: ToolDefinition[] = buildThreadbearTools(stub(), 'self', Date.now, stub(), stub(), stub(), {
+    provider: 'codex',
+    memory: () => stub(),
+    tasks: () => ({ on: () => true, workspace: () => true }) as never,
+    archive: () => stub(),
+    council: true,
+  });
+  const [ns] = dynamicToolSpecs(tools);
+  const rare = ns.tools.filter((t) => t.deferLoading).map((t) => t.name);
+  assert.deepEqual([...rare].sort(), [
+    'create_project',
+    'delete_schedule',
+    'delete_thread',
+    'interrupt_thread',
+    'leave_project',
+    'list_accounts',
+    'list_schedules',
+    'move_thread',
+    'show_panel',
+    'update_schedule',
+    'update_thread',
+  ]);
+  for (const name of rare) assert.ok(ns.description.includes(name), `${name} is neither listed nor named`);
+  assert.ok(ns.description.length <= NAMESPACE_DESCRIPTION_MAX, `namespace description is ${ns.description.length} characters`);
+  const [loaded] = dynamicToolSpecs(tools.filter((t) => t.name === 'end_turn'));
+  assert.equal(loaded.description, NAMESPACE_DESCRIPTION, 'nothing left out, so nothing said about it');
 });
 
 // Daybreak, 7 Nov 2026: the card's command was cut at 16 KB, so Allow ran a
