@@ -12,6 +12,7 @@ import { CodexAdapter, CodexSession, codexModelChoices, type CodexAdapterDeps } 
 import { OVERSIZED_LINE } from '../../src/adapters/codex/appserver.ts';
 import { FILE_CHANGE_RULE } from '../../src/adapters/codex/approvals.ts';
 import { TOOL_GUIDANCE } from '../../src/adapters/codex/tools.ts';
+import type { DynamicToolSpec } from '../../src/adapters/codex/types.ts';
 import type { CodexNormalizerLike } from '../../src/adapters/codex/types.ts';
 import { CodexNormalizer } from '../../src/adapters/codex/normalize.ts';
 import type { NormalizerContext } from '../../src/adapters/context.ts';
@@ -199,6 +200,22 @@ async function waitFor(cond: () => boolean, ms = PATIENCE_MS): Promise<void> {
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 // ---- Starting
+
+// 30 Dec 2026: with other tools looked up, Luna skipped a loaded one in 4 of 42 live runs; with all loaded, in none of 42.
+for (const [title, model, defaultModel, lookedUp] of [
+  ['Sol looks rare tools up', 'gpt-6.2-sol', undefined, true],
+  ['Luna has every tool loaded', 'gpt-6-luna', undefined, false],
+  ["a login's own model counts when none is picked: Luna", undefined, 'gpt-6-luna', false],
+  ["a login's own model counts when none is picked: Sol", undefined, 'gpt-6.1-sol', true],
+  ['a model nobody knows has every tool loaded', undefined, undefined, false],
+] as const)
+  test(`a new thread's rare tools: ${title}`, async () => {
+    const stop = tool('interrupt_thread', 'Stops a thread.', {}, async () => ({ content: [] }));
+    const h = await open({ ...(model ? { model } : {}), account: { ...account, defaultModel }, deps: { toolsFor: () => [stop] } });
+    const [ns] = ((await h.conn.request('thread/start')).params as { dynamicTools: DynamicToolSpec[] }).dynamicTools;
+    assert.equal(ns.tools[0].deferLoading === true, lookedUp);
+    assert.equal(ns.description.includes('interrupt_thread'), lookedUp);
+  });
 
 test('a new thread: thread/start with the policy, config and tools; then session, cliVersion and effort', async () => {
   const echo = tool('echo', 'Echo text back.', { text: z.string() }, async ({ text }) => ({ content: [{ type: 'text', text }] }));

@@ -988,7 +988,7 @@ test('a Codex thread loads exactly the rarely used threadbear tools on demand, a
     archive: () => stub(),
     council: true,
   });
-  const [ns] = dynamicToolSpecs(tools);
+  const [ns] = dynamicToolSpecs(tools, 'gpt-6.2-sol');
   const rare = ns.tools.filter((t) => t.deferLoading).map((t) => t.name);
   assert.deepEqual([...rare].sort(), [
     'create_project',
@@ -1005,7 +1005,7 @@ test('a Codex thread loads exactly the rarely used threadbear tools on demand, a
   ]);
   for (const name of rare) assert.ok(ns.description.includes(name), `${name} is neither listed nor named`);
   assert.ok(ns.description.length <= NAMESPACE_DESCRIPTION_MAX, `namespace description is ${ns.description.length} characters`);
-  const [loaded] = dynamicToolSpecs(tools.filter((t) => t.name === 'end_turn'));
+  const [loaded] = dynamicToolSpecs(tools.filter((t) => t.name === 'end_turn'), 'gpt-6.2-sol');
   assert.equal(loaded.description, NAMESPACE_DESCRIPTION, 'nothing left out, so nothing said about it');
 });
 

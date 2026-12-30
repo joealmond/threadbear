@@ -81,9 +81,9 @@ export function measure() {
   const codexTools = toolBytes(codexDefs);
   const claudeInstructions = bytes(serverInstructions(SELF, { one: true, bulletReplies: true, projects: true, council: true }));
   // The namespace's own description goes with the tools.
-  const [namespace] = dynamicToolSpecs(codexDefs);
+  const [namespace] = dynamicToolSpecs(codexDefs, 'gpt-6.2-sol');
   const codexInstructions = bytes(toolGuidance(codexDefs)) + bytes(namespace.description);
-  // Less the tools Codex only shows a thread that looks them up.
+  // Less the tools Codex only shows a thread that looks them up (not on Luna).
   const lookedUp = namespace.tools.reduce((sum, t) => sum + (t.deferLoading ? codexTools.perTool[t.name] : 0), 0);
   const worktree = bytes(worktreeInstructions({ repo: 'repo', path: '/repo-threads/slot-1', branch: 'thread/00000000', mainCheckout: '/repo', base: '0000000' }));
   return {

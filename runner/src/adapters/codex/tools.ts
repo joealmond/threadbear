@@ -92,9 +92,11 @@ export function toolGuidance(tools: ToolDefinition[]): string {
 }
 
 // The tools as one dynamic-tool namespace, with JSON Schema from zod.
-export function dynamicToolSpecs(tools: ToolDefinition[]): DynamicToolSpec[] {
+// why: Luna has every tool loaded, as with some to look up it now and then
+// skips one it has; so does a thread whose model isn't known.
+export function dynamicToolSpecs(tools: ToolDefinition[], model?: string): DynamicToolSpec[] {
   if (!tools.length) return [];
-  const rare = tools.filter((t) => Object.hasOwn(RARE_TOOLS, t.name)).map((t) => t.name);
+  const rare = !model || /luna/i.test(model) ? [] : tools.filter((t) => Object.hasOwn(RARE_TOOLS, t.name)).map((t) => t.name);
   return [
     {
       type: 'namespace',

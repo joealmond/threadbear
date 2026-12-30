@@ -887,7 +887,7 @@ export class CodexSession implements AgentSession {
       res = await this.resume({ ...common, threadId: opts.sessionId, excludeTurns: true });
     } else {
       const defs = this.deps.toolsFor?.(opts.threadId) ?? [];
-      const tools = dynamicToolSpecs(defs);
+      const tools = dynamicToolSpecs(defs, this.model ?? opts.account.defaultModel);
       // With tools, the guidance on using them leads the developer
       // instructions (the namespace description is too short to hold it).
       const developer = [tools.length ? toolGuidance(defs) : '', tools.length ? (this.deps.extraGuidance?.() ?? '') : '', opts.instructions ?? ''].filter(Boolean).join('\n\n');
