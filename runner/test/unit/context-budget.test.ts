@@ -120,3 +120,17 @@ test('the context budget counts every threadbear tool there is', () => {
   const counted = new Set(Object.keys(measure().perTool));
   assert.deepEqual([...new Set(written)].filter((name) => !counted.has(name)), [], 'not counted: turn them on in tools() above');
 });
+
+// Claude Code cuts a tool's description, and an MCP server's instructions, at
+// 4,096 characters and drops the rest: end_turn's had grown to 4,885, so no
+// Claude agent read how to write a follow-up row (30 Dec 2026, CLI
+// 2.1.358, read from the request it sends). Arguments' descriptions aren't cut.
+const CLAUDE_CUTS_AT = 4096;
+test('Claude Code passes on every tool description and the server instructions whole', () => {
+  // The instructions name the checkout three times, so they're measured with a
+  // long path. The council experiment is off, as by default: on, they're over.
+  const instructions = norm(serverInstructions(SELF, { one: true, bulletReplies: true, projects: true })).split('/repo').join('/'.padEnd(60, 'p'));
+  const handed = [['server instructions', instructions], ...tools('claude', true).map((t) => [t.name, t.description])];
+  const cut = handed.filter(([, text]) => text.length > CLAUDE_CUTS_AT).map(([name, text]) => `${name}: ${text.length} characters`);
+  assert.deepEqual(cut, [], `Claude Code cuts these at ${CLAUDE_CUTS_AT}. Shorten them, or move a rule to the argument it's about.`);
+});

@@ -12,7 +12,7 @@ import { FakeClock } from '../../src/clock.ts';
 import { Scheduler } from '../../src/schedules.ts';
 import { nullLogger } from '../../src/log.ts';
 import type { RemoteThreads } from '../../src/thread-index.ts';
-import { checksForReply, hasDeadEnd, HANDOFF_NUDGE, needsFromTool, PLAIN_CARD_NUDGE, REPLY_CHECK_NUDGE, SCHEDULE_HERE_NUDGE, SETTLED_ELSEWHERE_NUDGE, SETTLED_HERE_NUDGE, KEEPS_ANSWER, threadsMikeLinked, unreadMessageRefusal } from '../../src/needs.ts';
+import { checksForReply, hasDeadEnd, HANDOFF_NUDGE, needsFromTool, ONE_REPLY_NEXT_ARG, PLAIN_CARD_NUDGE, REPLY_CHECK_NUDGE, SCHEDULE_HERE_NUDGE, SETTLED_ELSEWHERE_NUDGE, SETTLED_HERE_NUDGE, KEEPS_ANSWER, threadsMikeLinked, unreadMessageRefusal } from '../../src/needs.ts';
 import { toPhoneAsk } from '../../src/sync.ts';
 import { CodexTools, type ToolDefinition } from '../../src/adapters/codex/tools.ts';
 import { AcpMcpServer } from '../../src/adapters/acp/mcp-http.ts';
@@ -2993,6 +2993,7 @@ test("end_turn lists only today's form, whichever forms it takes", async () => {
   assert.deepEqual((ask.properties.options.items as { required?: string[] }).required, ['label', 'does']);
   assert.match(ask.properties.question.description ?? '', /One sentence/);
   assert.match((one.inputSchema.properties.headline as { description: string }).description, /for the sidebar/);
+  assert.equal((one.inputSchema.properties.next as { description: string }).description, ONE_REPLY_NEXT_ARG);
   const bullets = await mcpClient(h, thread.id, false).endTurnShown();
   assert.ok('summary' in bullets.inputSchema.properties);
   assert.ok(!('headline' in bullets.inputSchema.properties));

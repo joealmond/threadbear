@@ -1392,21 +1392,37 @@ const ONE_REPLY_REPLY =
 // each field's rules sat in both until 4 Nov 2026, and every thread read
 // them twice (runner/context-budget.json). Checked in the end_turn eval
 // (~/dev/me/misc/end-turn-eval/v3, "trim") before landing.
-const ONE_REPLY_FIELDS =
+// "Call it even when": with the older forms' "If you leave sub-agents running",
+// Haiku ended the turn with no end_turn in 6 of 16 short runs that left one
+// running, against 1 of 15 with this (30 Dec 2026).
+const oneReplyFields = (next: string) =>
   END_TURN_BACKGROUND +
   TRY_IT_FIRST +
   ONLY_THEY_CAN_TRY +
-  'next is for needs "nothing": up to 3 worthwhile follow-ups that genuinely came up (remaining work, a due check, or optional next directions) so the user can queue them in one click. Leave it out if nothing natural follows, and never invent filler. Use nextPick: "one" (with optional nextSuggested index) when the items are mutually exclusive directions rather than items they could tick together. ' +
-  NEXT_ROW +
-  'If you leave sub-agents running, the thread stays under Running and your asks don\'t reach the user\'s inbox until the sub-agents finish and you\'ve ended a later turn, so don\'t leave one waiting on the user. ' +
+  next +
+  'Call it even when you leave sub-agents running: the thread stays under Running, and your asks don\'t reach the user\'s inbox until they finish and you\'ve ended a later turn, so don\'t leave one waiting on the user. ' +
   'Sub-agents never call this; only the thread\'s own agent does.';
+
+// Claude Code cuts a tool's description at 4,096 characters but not an
+// argument's, so Claude reads about follow-ups in the next argument. Codex
+// (0.177.4) is the other way round: it passes the description on whole and
+// drops every argument's in end_turn, so its description keeps them.
+const FOLLOW_UPS =
+  'up to 3 worthwhile follow-ups that genuinely came up (remaining work, a due check, or optional next directions) so the user can queue them in one click. Leave it out if nothing natural follows, and never invent filler. ';
+export const ONE_REPLY_NEXT_ARG =
+  'With needs "nothing": ' + FOLLOW_UPS + NEXT_ROW + '[] clears carried-over items. Link a PR, thread or task it names: it shows as a chip.';
+const CLAUDE_NEXT = 'next is for needs "nothing": worthwhile follow-ups that genuinely came up, rather than asks. ';
+const CODEX_NEXT =
+  'next is for needs "nothing": ' + FOLLOW_UPS +
+  'Use nextPick: "one" (with optional nextSuggested index) when the items are mutually exclusive directions rather than items they could tick together. ' +
+  NEXT_ROW;
 
 const ONE_REPLY_WHAT =
   'Ends the turn\'s work and sets up what the user sees under your reply: the card of asks, or the done card. ' +
   'Call it once, when the work is finished. ';
 
-export const ONE_REPLY_DESCRIPTION = ONE_REPLY_WHAT + ONE_REPLY_REPLY + END_TURN_OWN_JOBS + ONE_REPLY_FIELDS;
-export const CODEX_ONE_REPLY_DESCRIPTION = ONE_REPLY_WHAT + CODEX_END_TURN_HOW + ONE_REPLY_REPLY.replace('your final message', 'your final answer') + ONE_REPLY_FIELDS;
+export const ONE_REPLY_DESCRIPTION = ONE_REPLY_WHAT + ONE_REPLY_REPLY + END_TURN_OWN_JOBS + oneReplyFields(CLAUDE_NEXT);
+export const CODEX_ONE_REPLY_DESCRIPTION = ONE_REPLY_WHAT + CODEX_END_TURN_HOW + ONE_REPLY_REPLY.replace('your final message', 'your final answer') + oneReplyFields(CODEX_NEXT);
 
 export function endTurnDescription(provider: 'claude' | 'codex', bulletReplies: boolean, oneReply = false): string {
   if (oneReply) return provider === 'codex' ? CODEX_ONE_REPLY_DESCRIPTION : ONE_REPLY_DESCRIPTION;
