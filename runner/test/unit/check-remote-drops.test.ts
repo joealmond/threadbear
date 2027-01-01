@@ -16,7 +16,7 @@ function onHost(checkExit: number, df: string, opts: { hang?: boolean; leave?: s
   fs.copyFileSync(path.join(path.dirname(SCRIPT), 'limit-step.mjs'), path.join(copy, 'scripts', 'limit-step.mjs'));
   fs.mkdirSync(path.join(copy, 'runner', 'scripts'), { recursive: true });
   fs.copyFileSync(path.join(path.dirname(SCRIPT), '..', 'runner', 'scripts', 'find-node.sh'), path.join(copy, 'runner', 'scripts', 'find-node.sh'));
-  fs.writeFileSync(path.join(copy, 'check.sh'), `#!/bin/bash\necho made >"$TMPDIR/big"\n${opts.body ?? ''}${opts.hang ? 'sleep 60\n' : ''}${opts.leave ? `mkdir -p "$TMPDIR/wt"; (cd "$TMPDIR/wt" && exec sleep 300) >/dev/null 2>&1 </dev/null &\necho $! >'${opts.leave}'\n(exec sleep 300) >/dev/null 2>&1 </dev/null &\necho $! >>'${opts.leave}'\n` : ''}exit ${checkExit}\n`, { mode: 0o755 });
+  fs.writeFileSync(path.join(copy, 'check.sh'), `#!/bin/bash\necho made >"$TMPDIR/big"\n${opts.body ?? ''}${opts.hang ? 'sleep 120\n' : ''}${opts.leave ? `mkdir -p "$TMPDIR/wt"; (cd "$TMPDIR/wt" && exec sleep 300) >/dev/null 2>&1 </dev/null &\necho $! >'${opts.leave}'\n(exec sleep 300) >/dev/null 2>&1 </dev/null &\necho $! >>'${opts.leave}'\n` : ''}exit ${checkExit}\n`, { mode: 0o755 });
   const nodeBin = path.join(home, '.nvm', 'versions', 'node', 'v24.0.0', 'bin');
   fs.mkdirSync(nodeBin, { recursive: true });
   fs.symlinkSync(process.execPath, path.join(nodeBin, 'node'));
@@ -199,7 +199,9 @@ test('--on-host stops a run past its own limit, so a host this Mac gave up on fr
   const { r } = onHost(0, macDf(100 * GiB), { hang: true, env: { THREADBEAR_CHECK_HOST_MAX_SECS: '2', THREADBEAR_LIMIT_STEP_SAMPLE: 'off' } });
   // Not 124, which this Mac takes for a host that dropped out.
   assert.equal(r.status, 1, r.stdout + r.stderr);
-  assert.ok(Date.now() - started < 40_000);
+  // Short of the check's own 120 s, and long enough for a host running at
+  // half its speed: 40 s of 60 may have been too short on Tinker Desk (28 Dec).
+  assert.ok(Date.now() - started < 100_000, `took ${Date.now() - started} ms`);
   assert.match(r.stdout, /limit-step: error: still going after 2 s/);
 });
 

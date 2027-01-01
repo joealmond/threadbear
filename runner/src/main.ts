@@ -32,7 +32,7 @@ import { startArchivedWorktreeSweep, startBorrowSweep } from './runner/worktrees
 import { win32Helper } from './win32-helper.ts';
 import { RELEASE, markConfigStop, markGoodLater, onStopRequest, onSupervisorGone, ownCheckout, readRelease, readState, requestHandover, supervised, takeRollbackNotice, tellLaunchListening } from './release.ts';
 import type { RunnerUpdates } from './runner.ts';
-import { dropScheduled, outsideElsewhere, reachElsewhere, scheduledSendMethods, sendScheduled, Peers, PrimaryLink, ThreadRouter, drainChildrenName, drainFile, listDrainInfos, peersElsewhere, phoneCommands, runnerAlive, takeOver, processRegistryProof, primaryElsewhere, primaryRemote, projectRouter, removeDrainInfo, scheduleRouter, taskRouter, writeDrainInfo, type CrossRunnerHooks, type Elsewhere } from './handover.ts';
+import { drainHello, dropScheduled, outsideElsewhere, reachElsewhere, scheduledSendMethods, sendScheduled, Peers, PrimaryLink, ThreadRouter, drainChildrenName, drainFile, listDrainInfos, peersElsewhere, phoneCommands, runnerAlive, takeOver, processRegistryProof, primaryElsewhere, primaryRemote, projectRouter, removeDrainInfo, scheduleRouter, taskRouter, writeDrainInfo, type CrossRunnerHooks, type Elsewhere } from './handover.ts';
 import { RunnerUpdater, releaseTreeAt, releaseTreeAtAsync } from './update.ts';
 import { forgetProven, noteProven, readProven } from './proven-runners.ts';
 import { RELEASE_NOTES_SYSTEM, SETTLE_MS, Upstream } from './upstream.ts';
@@ -173,6 +173,8 @@ import { ceilingMode, lowerMode } from './runner/ceiling.ts';
 import { EFFORT_LEVELS, ErrorCode, RpcError, isPermissionMode, type Account, type EffortLevel, type PermissionMode } from './protocol.ts';
 import { ArtifactWatches } from './artifact-watch.ts';
 import { ownFolder } from './secrets.ts';
+import { MCP_SOURCE } from './connected-agent.ts';
+import { OutsideAgents } from './outside-agents.ts';
 import { WorkedProjects } from './worked-projects.ts';
 
 // Tells launch.mjs this runner calls its listening() hook (release.ts), so
@@ -1013,7 +1015,7 @@ async function main(): Promise<void> {
   });
   pluginSections = new PluginSections({ plugins: agentPlugins, engine: pluginEngine, signIns: pluginSignIns, home: cfg.home, log });
   pluginServers = new PluginServers({ home: cfg.home, log, changed: (top) => runner.rereadPluginServer(top) });
-  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, servers: pluginServers, signIns: pluginSignIns, log, changed: (cwd) => runner.rereadPluginPanels(cwd) });
+  runner.pluginPanels = new PluginPanels({ plugins: agentPlugins, engine: pluginEngine, servers: pluginServers, signIns: pluginSignIns, log, changed: (cwd, threadId) => runner.rereadPluginPanels(cwd, threadId) });
   const worked = (runner.worked = new WorkedProjects({ home: cfg.home, log }));
   // Threads an older runner is still finishing count too: their folders, and an agent of theirs that asks first.
   const elsewhereNow = () => peers.summaries(['inbox', 'snoozed']);
@@ -1031,6 +1033,29 @@ async function main(): Promise<void> {
     // What one runs by itself was said to be while Threadbear is open.
     mayLook: () => !draining && Boolean(rpcServer?.appConnected()),
     publish: (panels) => runner.publish({ method: 'plugins.panelsUpdated', params: { panels } }),
+  });
+  // Which folders are private, and what agents over MCP may reach: before
+  // start, as the queues it starts ask (runner/outside.ts, agentShut).
+  // A draining runner's own settings stop changing (the new runner's take
+  // them), so it reads the private folders from runner.json, every 2 s at most.
+  let drainFolders: { at: number; list: string[] } | undefined;
+  const privateFolderList = (): string[] => {
+    if (!draining) return models.privateFolders();
+    if (!drainFolders || Date.now() - drainFolders.at > 2000) {
+      const list = peekRunnerJson(cfg.home).models?.privateFolders;
+      drainFolders = { at: Date.now(), list: Array.isArray(list) ? list.filter((f): f is string => typeof f === 'string' && f.trim() !== '').map((f) => path.resolve(expandHome(f))) : models.privateFolders() };
+    }
+    return drainFolders.list;
+  };
+  const privacy = new FolderPrivacy({ folders: privateFolderList, mainCheckout: mainCheckoutPath });
+  runner.threadPrivate = (rec, fresh) => privacy.thread(rec, fresh);
+  const outsideAgents = new OutsideAgents({
+    runner,
+    projects,
+    // As archive search has them, links and worktrees followed.
+    isPrivateFolder: (dir, fresh) => privacy.folder(dir, fresh),
+    privateFolders: () => privateFolderList(),
+    elsewhere: (id) => (peers.owns(id) ? store.load(id) : undefined),
   });
   // Load shared project memory before recovery can dispatch a turn.
   projects.start(runner);
@@ -1453,6 +1478,8 @@ async function main(): Promise<void> {
     // on whichever runner has the thread.
     commands: {
       ...phoneCommands(runner, peers),
+      // An agent outside Threadbear's message, or the thread it starts.
+      outsideAgent: (threadId, args) => outsideAgents.take(threadId, args),
       // A schedule's own runner gets its command, so the scheduler here is its.
       // Mike's, from his phone: resuming lifts a schedule's ceiling, as from the
       // app (schedules.ts, "Ceilings").
@@ -1500,6 +1527,7 @@ async function main(): Promise<void> {
     memory: memorySync,
     sharedUsage: usage,
     threadSearch,
+    outsideAgents: { on: () => outsideAgents.on(), offered: (id) => outsideAgents.offeredThread(id), key: () => outsideAgents.key() },
     taskWorkspace: () => taskStore.workspace(),
     taskBadge: () => taskBadge(taskStore.list(), localDay(new Date())),
     taskBadges: (views) => countTaskBadges(views),
@@ -1840,19 +1868,6 @@ async function main(): Promise<void> {
   // a dev runner's copy of the real data. A thread in a
   // private folder (or a worktree of one, or one that came from one) isn't
   // in it, as nothing from there may go to a model.
-  // A draining runner's own settings stop changing (the new runner's take
-  // them), so it reads the private folders from runner.json, every 2 s at most.
-  let drainFolders: { at: number; list: string[] } | undefined;
-  const privateFolderList = (): string[] => {
-    if (!draining) return models.privateFolders();
-    if (!drainFolders || Date.now() - drainFolders.at > 2000) {
-      const list = peekRunnerJson(cfg.home).models?.privateFolders;
-      drainFolders = { at: Date.now(), list: Array.isArray(list) ? list.filter((f): f is string => typeof f === 'string' && f.trim() !== '').map((f) => path.resolve(expandHome(f))) : models.privateFolders() };
-    }
-    return drainFolders.list;
-  };
-  const privacy = new FolderPrivacy({ folders: privateFolderList, mainCheckout: mainCheckoutPath });
-  runner.threadPrivate = (rec) => privacy.thread(rec);
   const searchable = (rec: ThreadRecord): boolean => !privacy.thread(rec);
   const asIndexed = (rec: ThreadRecord): IndexedThread => ({ id: rec.id, title: rec.title, cwd: rec.cwd, lastActivityAt: rec.lastActivityAt, ...(rec.archivedAt ? { archived: true } : {}), projects: (rec.projects ?? []).map((p) => p.id), ...(rec.rewinds ? { rewinds: rec.rewinds } : {}), ...(rec.withheldSeqs ? { withheldSeqs: rec.withheldSeqs } : {}) });
   const indexedThread = (st: { rec: ThreadRecord; rt: { deleted?: boolean } } | undefined): IndexedThread | undefined => (st && !st.rt.deleted && !movesRef?.gone(st.rec.id) && searchable(st.rec) ? asIndexed(st.rec) : undefined);
@@ -2723,6 +2738,11 @@ async function main(): Promise<void> {
       const rest = pool ? all.filter((a) => a.id !== rec.accountId && a.provider === rec.provider && pool.includes(a.id)) : [];
       return [...own, ...rest].flatMap((a) => (a.email ? [{ provider: a.provider, email: a.email, title: a.title }] : []));
     },
+    // Codex keeps both in its config.toml, which a sign-in there starts without.
+    loginDefaults: (rec) => {
+      const own = rec.provider === 'codex' ? runner.safeAccounts().find((a) => a.id === rec.accountId) : undefined;
+      return { model: own?.defaultModel, effort: own?.defaultEffort };
+    },
     shareLogins: (id) => loginSharer.landed(id),
     prepare: async (id, p) => (await relay.cloudCall(id, 'cloud.prepare', p)) as Prepared,
     gitHub: async (id, action) => (await relay.cloudCall(id, 'github.signIn', { action })) as GitHubState,
@@ -2774,6 +2794,7 @@ async function main(): Promise<void> {
     self: () => syncRunnerId,
     runnerName: (id) => runnerNames.get(id),
     has: (id) => runner.has(id),
+    unreadSource: () => (outsideAgents.on() ? MCP_SOURCE : undefined),
     // Held to the watch's ceiling (runner/ceiling.ts): the starter raised
     // above it since, Mike reads the reply instead.
     deliver: (starter, text, ceiling, outside) => {
@@ -3503,7 +3524,7 @@ async function main(): Promise<void> {
             primaryHeard = true;
             // After this answer, so the primary has subscribed first.
             setTimeout(() => runner.recheckHandovers(), 1000);
-            return { pid: process.pid, version: RUNNER_VERSION, release: RELEASE.release, threads: runner.keeping() ?? [] };
+            return drainHello(runner, RELEASE.release);
           },
           'drain.processes': (p) => {
             if (typeof p.nonce !== 'string' || !/^[0-9a-f]{64}$/.test(p.nonce)) throw new RpcError(ErrorCode.badParams, 'Invalid process-registry nonce');
