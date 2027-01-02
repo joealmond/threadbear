@@ -1758,7 +1758,8 @@ private struct CardTopLine<Content: View>: View {
 
 /// A message from another thread's agent, folded to one line (Mike, 3 Dec
 /// 2026, as on the Mac: threads briefing each other each ran a card tall).
-/// The arrow and the sending thread, kept whole up to 40% of the line; then
+/// The arrow and the sending thread, kept whole up to 40% of the line (an
+/// outside agent up to 60%, so "Claude, outside Threadbear" fits); then
 /// its gist (its first sentence), truncating; then a chevron. A tap opens
 /// the card, whose top line folds it again. `PhoneMessage.folds` says which
 /// messages fold; a schedule's folds to a pill instead (NoteRow).
@@ -1768,7 +1769,7 @@ struct FoldedMessageLine: View {
 
     var body: some View {
         Button(action: open) {
-            FoldedLineLayout {
+            FoldedLineLayout(senderShare: message.agentHeader?.connected == nil ? 0.4 : 0.6) {
                 Image(systemName: "arrow.turn.down.right")
                     .imageScale(.small)
                     .foregroundStyle(.tertiary)
@@ -1798,9 +1799,11 @@ struct FoldedMessageLine: View {
 }
 
 /// The folded line's four parts in a row: the icon, the sender at its own
-/// width up to 40% of the line, the gist in what's left (truncating), and
+/// width up to `senderShare` of the line, the gist in what's left (truncating), and
 /// the chevron, each centred on the line.
 private struct FoldedLineLayout: Layout {
+    var senderShare: CGFloat
+
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let widths = self.widths(proposal.width, subviews)
         let height = zip(subviews, widths).map { $0.sizeThatFits(ProposedViewSize(width: $1, height: nil)).height }.max() ?? 0
@@ -1821,7 +1824,7 @@ private struct FoldedLineLayout: Layout {
     private func widths(_ available: CGFloat?, _ subviews: Subviews) -> [CGFloat] {
         let ideal = subviews.map { $0.sizeThatFits(.unspecified).width }
         guard let available, subviews.count == 4 else { return ideal }
-        let sender = min(ideal[1], available * 0.4)
+        let sender = min(ideal[1], available * senderShare)
         let gist = max(0, min(ideal[2], available - ideal[0] - sender - ideal[3] - gaps(4)))
         return [ideal[0], sender, gist, ideal[3]]
     }

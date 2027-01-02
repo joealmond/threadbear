@@ -2688,6 +2688,9 @@ impl ThreadPane {
                     if message.folds() && self.feed.model().opening_message() != Some(row.id.as_str()) {
                         out["expanded"] = json!(self.row_open(row));
                         out["gist"] = json!(message.gist());
+                        if let Some(h) = message.agent_header() {
+                            out["sender"] = json!(h.sender_name());
+                        }
                         // A schedule's is a pill (rows/note.rs, schedule_message_row).
                         if let Some(h) = message.scheduled_header() {
                             let v = threadbear_core::reducer::schedule_view(&h.title, &h.when_text, message.check_found().as_deref());

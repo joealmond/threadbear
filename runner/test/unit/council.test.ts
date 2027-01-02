@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { FakeAccounts, FakeAdapter, makeHarness, testConfig, tick, tmpDir, withCodex, type FakeSession } from '../helpers/fakes.ts';
+import { makePng } from '../helpers/png.ts';
 import {
   COUNCIL_ANSWER_REASON, COUNCIL_WORK_REASON, COUNCIL_ATTACK_MS, COUNCIL_CAP_MS, COUNCIL_CHAIR_MS, COUNCIL_FACTS, COUNCIL_NO_LAND, COUNCIL_PICK_MS, COUNCIL_ROUND_MS, addCouncilFact, attackBrief, beginAttack,
   beginEvidence, chairBrief, clipOutput, councilAnswer, councilProgress, councilCard, councilDetails, councilNotice, councilRunning, councilStatus, councilThreads, councilWants, councilWorked, councilWorkers,
@@ -17,6 +18,7 @@ import {
 import { commandList, parseCommand, planCommand } from '../../src/slash-commands.ts';
 import { folderCopiesRoot, listFolderCopies } from '../../src/folder-copy.ts';
 import { Runner, type Notification } from '../../src/runner.ts';
+import { closedReviewsNote } from '../../src/runner/reviews.ts';
 import { ThreadStore } from '../../src/store.ts';
 import { nullLogger } from '../../src/log.ts';
 import { ACP_AGENTS } from '../../src/adapters/acp/agents.ts';
@@ -282,6 +284,11 @@ test('council: a script is the fenced block under its heading, and an attack say
   assert.equal(readSeatScript(`${ANSWER('a')} I ran it:\n\`\`\`\nphone_ms=41\n\`\`\``), undefined, 'what a command printed is not a script');
   assert.equal(readSeatScript(`## Design\n### Script\n\`\`\`sh\necho no\n\`\`\`\n${ANSWER('a').split('## Rival')[1]}`), undefined, 'only under Measurement');
   assert.equal(readSeatScript(undefined), undefined);
+  // A trial's output under "Script output" comes before the script, or after it.
+  const printed = 'Script output from my trial:\n```text\nrows=10\n```\n';
+  assert.equal(readSeatScript(withScript.replace('### Script', `${printed}### Script`)), 'echo "phone_ms=41"');
+  assert.equal(readSeatScript(`${withScript}\n${printed}`), 'echo "phone_ms=41"');
+  assert.equal(readScript(`## ${printed}## Script\n\`\`\`sh\necho 1\n\`\`\``), 'echo 1');
   const long = clipOutput(`start\n${'x'.repeat(20_000)}\nresult=7`);
   assert.ok(long.length < 6200 && long.startsWith('start') && long.endsWith('result=7'), 'the start, and the end where the numbers are');
 });
@@ -874,6 +881,9 @@ test("council: what the user writes while it runs is a fact for the seats and th
   const sentBefore = h.session(id).sent.length;
   const c = await council(h, id);
   const deadline = c.deadline;
+  const picture = path.join(h.home, 'a.png');
+  fs.writeFileSync(picture, makePng(2, 2));
+  const { review } = h.runner.createReview(id, { title: 'Account picker', options: [{ id: 'A', title: 'First', path: picture }] });
   h.runner.send(id, 'It has to work with no signal.');
   await tick();
   assert.deepEqual(c.facts?.map((f) => f.text), ['It has to work with no signal.']);
@@ -896,6 +906,7 @@ test("council: what the user writes while it runs is a fact for the seats and th
   assert.ok(h.said(id).some((n) => /its answer will arrive here when it's done\. Your message went to this thread's agent/.test(n)));
   assert.equal(c.facts?.length, 1);
   assert.match(h.session(id).sent.at(-1)!.text, /what about the phone/);
+  assert.ok(h.session(id).sent.at(-1)!.text.includes(closedReviewsNote([review])), 'and hears now of the review the fact closed');
   reply(h, c.chair!.threadId, VERDICT);
   await tick();
   assert.equal(c.phase, 'answered');
@@ -1111,11 +1122,13 @@ test('council: a script that came with the answer runs without its seat being as
   await tick();
   assert.equal(c.phase, 'pick');
   const sent = h.session(c.seats[1].threadId).sent.length;
+  c.capAt = new Date(h.clock.now() + 3.5 * 60_000).toISOString();
   reply(h, c.picker!.threadId, PICK);
   await until('the measurement to start', () => c.phase === 'measure');
   await tick();
   const e = c.evidence![0];
   assert.ok(e.withAnswer);
+  assert.match(h.session(e.threadId!).sent[0]!.text, /You have about 3 minutes, after which you are stopped/, 'the time it really has');
   assert.equal(h.session(c.seats[1].threadId).sent.length, sent, 'its seat was not asked for it again');
   assert.equal(fs.readFileSync(path.join(h.rec(e.threadId!).cwd, evidenceFiles(1).script), 'utf8'), 'echo "phone_ms=41"\n');
   assert.ok(h.runner.get(thread.id).council?.models.some((m) => / running Evidence 1$/.test(m.status) && m.active), 'its seat wrote the script with its answer, so the other runs it now');
@@ -1675,6 +1688,26 @@ test('council: the seat that runs a script is told truthfully who asked, and whi
   const c = answered({ phase: 'measure', evidence: [evidence({ state: 'measuring', threadId: 'm' })] });
   settleReply(c, { kind: 'measure', threadId: 'm', who: 'A' }, '## Ran\nNo. My permission checks blocked the command.\n## Result\nNone.\n## Check\nFine.');
   assert.equal(c.evidence![0].why, 'seat A, which was to run it, left no output and said: "No. My permission checks blocked the command"');
+});
+
+// 1 Jan 2027: the seat that wrote a script had run it here in 56 seconds and
+// said so, but only its code was read, so the seat asked to run it took 72
+// short transcriptions for a heavy job and turned it down. Now the time goes
+// in the script.
+test("council: a script says how long it took its author, and the seat that runs it is told to look", () => {
+  const script = scriptBrief(evidence(), 10);
+  const seats = seatBrief({ question: 'q', copy: true, folder: '/c', minutes: 20, seats: 3 });
+  for (const b of [script, seats]) assert.match(b, /a comment near its top beginning `# Tried:`[^\n]*but not what it found or what model you are/);
+  for (const b of [script, seats, pickBrief(answered(), 5)]) assert.match(b, /light enough for any rule you have about heavy work on this computer/);
+
+  const run = measureBrief({ question: 'q', evidence: evidence(), folder: '/c', minutes: 10 });
+  assert.match(run, /`# Tried:` comment near the top[^\n]*That is a claim, so check it against what the script does[^\n]*no reason to refuse by itself/);
+  assert.match(run, /a light run of a minute or two is not heavy only because bigger runs of its kind are/);
+
+  // A shorter one written after the first was sent back hasn't been run.
+  const c = answered({ phase: 'script', evidence: [evidence({ state: 'script' })] });
+  const { remind } = settleReply(c, { kind: 'script', threadId: 't2', who: 'B' }, `## Script\n\`\`\`sh\n${'echo 1\n'.repeat(SCRIPT_CHARS / 7 + 1)}\`\`\``);
+  assert.match(remind!, /If you haven't run the new one, say so in its `# Tried:` comment/);
 });
 
 // ------------------------------------------- work kept in a pool's folder

@@ -124,6 +124,7 @@ export const commandsPart = {
           delete rec.interruptedMessages;
           delete rec.interruptedCeilings;
           delete rec.messageRecoveries;
+          delete rec.closedReviews;
           // A fresh native session from the next message; the CLI that has
           // the old one goes once this turn is over.
           if (rt.session) this.cli(st, { kind: 'leave' });

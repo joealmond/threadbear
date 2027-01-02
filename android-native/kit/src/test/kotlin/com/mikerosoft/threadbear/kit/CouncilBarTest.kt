@@ -74,6 +74,15 @@ class CouncilBarTest {
         assertEquals(emptyList(), order())
     }
 
+    /** As on the Mac: working first, then out, else it's had its say. */
+    @Test fun eachNameHasTheMacsDot() {
+        fun dot(active: Boolean = false, out: Boolean = false) = CouncilSeat.seats(listOf(model("Grok", active = active, out = out))).single().dot
+        assertEquals(CouncilDot.SETTLED, dot())
+        assertEquals(CouncilDot.WORKING, dot(active = true))
+        assertEquals(CouncilDot.OUT, dot(out = true))
+        assertEquals(CouncilDot.WORKING, dot(active = true, out = true))
+    }
+
     @Test fun theCaptionLeavesOutTheName() {
         fun caption(name: String, status: String) = CouncilSeat.seats(listOf(PhoneCouncil.Model(name, status))).single().caption
         assertEquals("running Evidence 1", caption("Grok", "Grok running Evidence 1"))

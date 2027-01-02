@@ -342,6 +342,17 @@ impl AgentHeader {
             .unwrap_or_default();
         Some(header)
     }
+
+    /// Who sent it, as its chip and folded line name them: the thread's
+    /// title (its id without one), or the connected agent and that it's
+    /// from outside.
+    pub fn sender_name(&self) -> String {
+        match &self.connected {
+            Some(name) => format!("{name}, outside Threadbear"),
+            None if self.title.is_empty() => self.thread_id.clone(),
+            None => self.title.clone(),
+        }
+    }
 }
 
 /// `ScheduledHeader`: the line a schedule's message starts with,

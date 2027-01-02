@@ -784,6 +784,17 @@ test('schedule check: Threadbear\'s own checkout binds only the command', () => 
   assert.equal(trust.checkApproved('./check.sh; echo x', dir).approved, false);
 });
 
+// 1 Jan 2027: the daily canary's yes, from November, was pushed off the end of
+// the folder's list by newer ones, so a check nothing had changed was held.
+test('schedule check: an old approval outlasts hundreds of newer ones in its folder', () => {
+  const dir = repo({ 'check.sh': '#!/bin/sh\necho\n' });
+  const file = path.join(tmpDir(), 'patch-trust.json');
+  const trust = new PatchTrust({ file, always: [dir] });
+  trust.approveCheck('./check.sh', dir);
+  for (let i = 0; i < 600; i++) trust.approveCheck(`./other.sh ${i}`, dir);
+  assert.equal(new PatchTrust({ file, always: [dir] }).checkApproved('./check.sh', dir).approved, true);
+});
+
 // Ask and Auto: the card approves bytes it can vouch for.
 function askTools(cwd: string, mode: 'ask' | 'auto' | 'full', answer: () => void = () => {}) {
   const { h, sched, ran } = scheduler();

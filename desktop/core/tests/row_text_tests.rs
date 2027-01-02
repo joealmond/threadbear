@@ -1611,6 +1611,7 @@ fn testConnectedAgentHeader() {
     const TEXT: &str = "[Sent by the connected agent \"Claude\"]\n\nIs it done?";
     let header = AgentHeader::parse(TEXT).expect("a header");
     assert_eq!(header.connected.as_deref(), Some("Claude"));
+    assert_eq!(header.sender_name(), "Claude, outside Threadbear");
     assert_eq!((header.title.as_str(), header.thread_id.as_str()), ("", ""));
     assert_eq!(header.moved_to, None);
     assert_eq!(header.body, "Is it done?");

@@ -464,7 +464,8 @@ private fun ScheduledMessagePill(m: PhoneMessage) {
 /**
  * Another thread's message folded to one line, as the Mac draws it
  * (rows/folded_message.rs): that thread's chip, the gist (its first
- * sentence) and a chevron; its name keeps its width up to 40% of the line.
+ * sentence) and a chevron; its name keeps its width up to 40% of the line
+ * (an outside agent's up to 60%, so "Claude, outside Threadbear" fits).
  */
 @Composable
 private fun FoldedMessageLine(m: PhoneMessage, open: () -> Unit) {
@@ -473,7 +474,7 @@ private fun FoldedMessageLine(m: PhoneMessage, open: () -> Unit) {
     val header = m.agentHeader ?: return
     val style = MaterialTheme.typography.bodyMedium
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val most = maxWidth * 0.4f
+        val most = maxWidth * (if (header.connected != null) 0.6f else 0.4f)
         Row(
             Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClickLabel = "Show the whole message", onClick = open)
                 .padding(horizontal = 2.dp, vertical = 4.dp),

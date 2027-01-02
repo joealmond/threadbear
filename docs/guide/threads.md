@@ -563,7 +563,9 @@ chips over the message box, each with × to take it back, and your next message
 you wrote or pasted. Another chip names the option you're looking at, the
 picture, and how far into a clip: your next message tells the agent, so it knows
 which one you mean, and × leaves it out. A message sent with nothing ticked is
-an ordinary message, as before.
+an ordinary message. It closes the thread's open reviews, and their cards then say
+**Answered in the thread**. The agent is told which ones closed, so it can put one
+up again if it still needs your pick. A review with several questions stays open.
 
 An agent can also ask several visual questions in one review. On desktop, a review with two questions or more has an answer
 tray along the bottom of the pane (one with a single question shows as an

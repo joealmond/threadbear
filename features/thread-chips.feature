@@ -41,7 +41,7 @@ Feature: Threads named in a reply
   Scenario: A message from an agent outside Threadbear folds the same way, with no thread to open
     When I open the thread "Morning brief"
     And the outside agent "Claude" sends this thread "Is the brief done? Say when."
-    Then the outside agent's message is one line saying "Is the brief done?" with no thread chip
+    Then the outside agent's message is one line from "Claude, outside Threadbear" saying "Is the brief done?" with no thread chip
 
   # The GPUI app's dump says whether a row is in view; the Swift one's doesn't.
   @rich.threadchips @sidebar.keys

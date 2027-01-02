@@ -59,7 +59,7 @@ import {
   askedNotice, askedQuestion, askedStarted, COUNCIL_STARTING, councilAskAction, ownCouncilRefusal,
   addCouncilFact, attackBrief, beginAttack, beginEvidence, chairBrief, closeCouncilWork, councilAnswer, councilCard, councilDetails, councilNotice, councilRunning, councilStatus, councilTakesFacts,
   councilThreads, councilTookMs, councilWorked, cutOffWhy, finishCouncilEarly, holdCouncil, resumeCouncil,
-  bestReply, councilWants, councilWorkers, evidenceFiles, freshEyesPrompt, joinNames, measureBrief, moveCouncil, SCRIPT_CHARS, nextCouncilStep, noteAsked, parseCouncilCommand, pickBrief, pickSeats, scriptBrief,
+  bestReply, councilWants, councilWorkers, evidenceFiles, freshEyesPrompt, joinNames, measureBrief, measureMinutes, moveCouncil, SCRIPT_CHARS, nextCouncilStep, noteAsked, parseCouncilCommand, pickBrief, pickSeats, scriptBrief,
   seatBrief, seatLetter, seatName, settleGone, settleReply,
   type CouncilChair, type CouncilCost, type CouncilEvidence, type CouncilFreshEyes, type CouncilRecord, type CouncilSeat, type CouncilSeatPick, type CouncilStep, type CouncilWorker, type QueuedCouncil,
 } from '../council.ts';
@@ -1179,7 +1179,7 @@ export const councilPart = {
         if (!seat || !from || !this.councilMaySit(rec, from.accountId, copy.folder)) continue;
         try {
           const { thread } = this.create({
-            text: measureBrief({ question: c.question, evidence: { ...e, runBy: letter }, folder: copy.folder, minutes: Math.round(COUNCIL_MEASURE_MS / 60_000), by: c.by }),
+            text: measureBrief({ question: c.question, evidence: { ...e, runBy: letter }, folder: copy.folder, minutes: measureMinutes(c, this.clock.now()), by: c.by }),
             cwd: copy.folder,
             ...keptFrom(this, asBegun(rec)),
             accountId: from.accountId,

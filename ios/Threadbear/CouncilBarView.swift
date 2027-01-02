@@ -234,7 +234,10 @@ private struct CouncilBears: View {
 
     private func words(_ seat: PhoneCouncil.Seat, lines: Int) -> some View {
         VStack(alignment: isWide ? .leading : .center, spacing: 1) {
-            Text(seat.name).fontWeight(.semibold).lineLimit(1)
+            HStack(spacing: 5) {
+                Circle().fill(seat.dot == .working ? Color.orange : seat.dot == .out ? .red : .green).frame(width: 7, height: 7)
+                Text(seat.name).fontWeight(.semibold).lineLimit(1)
+            }
             Text(seat.caption).foregroundStyle(.secondary).lineLimit(lines)
         }
         .minimumScaleFactor(0.75)

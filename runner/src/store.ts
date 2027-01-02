@@ -2,7 +2,7 @@ import type { HighlightState } from './highlights.ts';
 import type { CiRunsState } from './ci-runs.ts';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { CloudStartStep, WaitingForRoom, MailReply, Ask, AskAnswer, NeedsWho, DesignReview, ReplyButton, ReviewDraft, EffortLevel, MessageOrigin, PanelRequest, PermissionMode, ThreadShare, PersistedEvent, Provider, ArchivedBy, ArchiveVerdict, Subagent, ThreadProject, ThreadSchedule, ThreadStartedBy, ThreadStatus, OutsideMark, ImageRef, LooseEnd, ContextUsage, LabReviewLedger, ReviewFinding } from './protocol.ts';
+import type { CloudStartStep, WaitingForRoom, MailReply, Ask, AskAnswer, NeedsWho, ClosedReview, DesignReview, ReplyButton, ReviewDraft, EffortLevel, MessageOrigin, PanelRequest, PermissionMode, ThreadShare, PersistedEvent, Provider, ArchivedBy, ArchiveVerdict, Subagent, ThreadProject, ThreadSchedule, ThreadStartedBy, ThreadStatus, OutsideMark, ImageRef, LooseEnd, ContextUsage, LabReviewLedger, ReviewFinding } from './protocol.ts';
 import { isPermissionMode } from './protocol.ts';
 import { atomicWriteFileSync, sleepSync } from './fsutil.ts';
 import { paths } from './config.ts';
@@ -37,7 +37,7 @@ export type ReviewVerdict = { findings: Pick<LedgerFinding, 'severity' | 'claim'
 export type CloudStart = { newId: string; step: CloudStartStep; message?: string; repo?: string; at?: string; login?: string; other?: string; signIn?: { message: string; setting?: true }; as?: { login: string; email: string } };
 // A user message by its place in the log.
 export type UnheardMessage = { seq: number; ceiling?: PermissionMode; outside?: string };
-export type QueuedSend = { persistentOnce?: true; fastOnce?: 'claude' | 'codex'; beforeMessage?: true; retryAfterInterrupt?: true; preserveSchedule?: boolean; scheduledSince?: number; waitForRoom?: 'reset' | 'message'; turnId: string; text: string; images: ImageRef[]; videos?: ImageRef[]; origin?: MessageOrigin; wakeReason?: string; reply?: MailReply; scheduleId?: string; reviewId?: string; reviewResponse?: ReviewDraft; answers?: AskAnswer[]; editOf?: number; ceiling?: PermissionMode; seq?: number; outside?: string; byOwner?: true; notOwner?: true };
+export type QueuedSend = { persistentOnce?: true; fastOnce?: 'claude' | 'codex'; beforeMessage?: true; retryAfterInterrupt?: true; preserveSchedule?: boolean; scheduledSince?: number; waitForRoom?: 'reset' | 'message'; turnId: string; text: string; images: ImageRef[]; videos?: ImageRef[]; origin?: MessageOrigin; wakeReason?: string; reply?: MailReply; scheduleId?: string; reviewId?: string; reviewResponse?: ReviewDraft; closedReviews?: ClosedReview[]; answers?: AskAnswer[]; editOf?: number; ceiling?: PermissionMode; seq?: number; outside?: string; byOwner?: true; notOwner?: true };
 
 // What thread.json holds: the public summary fields plus a few internal ones.
 // A report held for a thread from one it started (runner/nested.ts).
@@ -123,6 +123,13 @@ const NESTED: [string, string, 'object' | 'string' | 'number'][] = [
 // agent's words, 300 at most, a topic of 80 and a few sentences).
 const WAKE_NEWS_MAX = 2000;
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+
+// A record's or a message's closedReviews, as another runner may have written
+// them: the id goes in words for the agent, so only one that could be a review's.
+export function closedReviewsOf(raw: unknown): NonNullable<ThreadRecord['closedReviews']> {
+  return (Array.isArray(raw) ? raw.slice(-50) : []).flatMap((r: unknown) =>
+    isObject(r) && typeof r.id === 'string' && /^[\w-]{1,100}$/.test(r.id) && typeof r.title === 'string' && r.title.length <= 200 ? [{ id: r.id, title: r.title.toWellFormed(), by: typeof r.by === 'string' ? r.by : '' }] : []);
+}
 
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v : undefined);
 function putBackOf(raw: unknown): PutBack | undefined {
@@ -280,6 +287,7 @@ export function normaliseRecord(rec: Record<string, unknown>, trackChanged = tru
     if (presses) rec.presses = presses;
     else delete rec.presses;
   }
+  if (rec.closedReviews !== undefined) rec.closedReviews = closedReviewsOf(rec.closedReviews);
   // Why it last woke by itself, as a line for its agent (Runner.takeWakeNews).
   // Another runner may have written it (a move): only the shape, and the
   // length, the runner writes.
@@ -578,6 +586,9 @@ export type ThreadRecord = {
   costUsd?: number;
   reviews?: DesignReview[];
   reviewDeliveries?: string[]; // review IDs whose reply reached session.send
+  // Reviews closed by a message of Mike's (`by`, its turnId) that its agent
+  // is still to hear of (withClosedReviews, runner/reviews.ts).
+  closedReviews?: (ClosedReview & { by: string })[];
   buttons?: ReplyButton[]; // its reply buttons, oldest first (runner/buttons.ts)
   // Internal.
   // The version of the CLI that ran the thread's last session, so a new

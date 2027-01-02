@@ -9,6 +9,8 @@ import { openCardEvents, phoneCommands, primaryRemote, runnerAlive, takeOver, Th
 import { handoverResumes, Restarter, restartPath, type RestartFile } from '../../src/restart.ts';
 import type { PersistedEvent } from '../../src/protocol.ts';
 import { FakeAccounts, FakeAdapter, makeHarness, testConfig, tick, type Harness } from '../helpers/fakes.ts';
+import { makePng } from '../helpers/png.ts';
+import { closedReviewsNote } from '../../src/runner/reviews.ts';
 import { Runner, SAVE_RETRY_MS, type Notification, type ThreadActivity } from '../../src/runner.ts';
 import { MailWatch } from '../../src/mail-watch.ts';
 import { ThreadStore } from '../../src/store.ts';
@@ -181,6 +183,25 @@ test('a message queued during the turn moves across with the thread and starts o
   b.runner.adopt(t.id);
   assert.deepEqual(b.adapter.last.sent, [{ id: queued.turnId, text: 'next thing', images: [] }]);
   assert.equal(b.runner.get(t.id).status, 'starting');
+});
+
+test('a message that closed a review while it was queued says so once, on the new runner', async () => {
+  const h = makeHarness();
+  const t = create(h).thread;
+  const s = h.adapter.last;
+  s.init();
+  const picture = path.join(h.home, 'a.png');
+  fs.writeFileSync(picture, makePng(2, 2));
+  const { review } = h.runner.createReview(t.id, { title: 'Account picker', options: [{ id: 'A', title: 'First', path: picture }] });
+  await h.runner.beginDrain([t.id], { onHandedOver: () => {}, backgroundMs: 30 * MIN });
+  const b = primary(h, [t.id]);
+  h.runner.send(t.id, 'next thing', [], { queue: true });
+  s.result('completed');
+  await tick();
+  b.runner.adopt(t.id);
+  assert.equal(b.adapter.last.sent.at(-1)?.text, `${closedReviewsNote([review])}\nnext thing`);
+  b.runner.send(t.id, 'and this');
+  assert.equal(b.adapter.last.sent.at(-1)?.text, 'and this');
 });
 
 // A thread waiting on another for something in particular (end_turn's waitFor

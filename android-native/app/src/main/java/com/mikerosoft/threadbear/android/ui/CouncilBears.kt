@@ -2,6 +2,8 @@ package com.mikerosoft.threadbear.android.ui
 
 import android.content.Context
 import android.graphics.BitmapFactory
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +16,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -61,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
+import com.mikerosoft.threadbear.kit.CouncilDot
 import com.mikerosoft.threadbear.kit.CouncilMotion
 import com.mikerosoft.threadbear.kit.CouncilPicture
 import com.mikerosoft.threadbear.kit.CouncilPose
@@ -174,7 +178,16 @@ private fun Words(seat: CouncilSeat, align: TextAlign, lines: Int) {
     val colors = MaterialTheme.colorScheme
     val name = if (lines > 2) 14.sp else 12.sp
     val status = if (lines > 2) 12.sp else 11.sp
-    Text(seat.name, fontSize = name, lineHeight = name * 1.25, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = align)
+    val signals = LocalSignals.current
+    val dot = when (seat.dot) {
+        CouncilDot.WORKING -> signals.needsYou
+        CouncilDot.OUT -> signals.failed
+        CouncilDot.SETTLED -> signals.done
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+        Spacer(Modifier.size(7.dp).background(dot, CircleShape))
+        Text(seat.name, Modifier.weight(1f, fill = false), fontSize = name, lineHeight = name * 1.25, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
     if (seat.caption.isNotEmpty()) {
         Text(seat.caption, fontSize = status, lineHeight = status * 1.2, color = colors.onSurfaceVariant, maxLines = lines, overflow = TextOverflow.Ellipsis, textAlign = align)
     }

@@ -33,6 +33,7 @@ import type {
   AnyEvent,
   CliPolicy,
   CliStatus,
+  ClosedReview,
   DeltaBody,
   DeltaType,
   DesignReview,
@@ -80,7 +81,7 @@ import type {
 import { MODEL_LIST_REFRESH_MS, MODEL_LIST_RETRY_MS, MODEL_LIST_TIMEOUT_MS, SessionNetworkError, SessionNotFoundError, SessionUsageLimitError } from './adapters/types.ts';
 import type { UseResetOutcome } from './adapters/types.ts';
 import type { EventLog, HeldMail, ThreadRecord, ThreadStore, QueuedSend, SubagentRecord } from './store.ts';
-import { cutOut, retiredHelper } from './store.ts';
+import { closedReviewsOf, cutOut, retiredHelper } from './store.ts';
 
 // The presses a thread keeps for its agent to hear of (Runner.notePress).
 const MAX_PRESS_NOTES = 20;
@@ -173,7 +174,7 @@ import { projectsHostPart, type ProjectsHostPart } from './runner/projects-host.
 import { approvalsPart, settleDeclined, type ApprovalsPart, type SecretAnswer } from './runner/approvals.ts';
 import type { RequestAnswer } from './cross-runner.ts';
 import { SecretStore } from './secrets.ts';
-import { reviewsPart, type ReviewsPart } from './runner/reviews.ts';
+import { closedReviewsNote, reviewsPart, type ReviewsPart } from './runner/reviews.ts';
 import { buttonsPart, MAX_BUTTONS, type ButtonsPart } from './runner/buttons.ts';
 import { clisPart, type ClisPart } from './runner/clis.ts';
 import { editingPart, type EditingPart } from './runner/editing.ts';
@@ -504,6 +505,8 @@ export type Turn = {
   // The earlier messages its own brought along (runner/unheard.ts), until the
   // agent is known to have it.
   unheardBrought?: number[];
+  // The reviews each message sent in it said were closed (runner/reviews.ts).
+  closedSaid?: Map<string, string[]>;
   // Each input's ceiling (runner/ceiling.ts), so one queued again after an
   // interrupted delivery keeps it.
   ceilings?: Map<string, PermissionMode>;
@@ -3281,14 +3284,14 @@ export class Runner {
     }
     if (placeOf(rec).kind !== 'inbox') this.cli(st, { kind: 'stay' });
     this.park(st, { kind: 'message', fromSchedule: opts.origin === 'schedule', fromMike: mikeWrote });
-    this.supersedeReviews(st, text, opts);
+    const turnId = opts.messageId ?? crypto.randomUUID();
+    this.supersedeReviews(st, text, opts, turnId);
     // He has seen the reply a waiting panel went with.
     if (rec.panelRequest && fromMike(text, opts)) {
       delete rec.panelRequest;
       this.endPanelWait(st, false);
       this.markDirty(st);
     }
-    const turnId = opts.messageId ?? crypto.randomUUID();
     const msg: QueuedSend = { turnId, text: bodyText, images: refs, ...(videoRefs.length ? { videos: videoRefs } : {}) };
     if (opts.fastOnce) msg.fastOnce = opts.fastOnce;
     if (opts.persistentOnce) msg.persistentOnce = true;
@@ -3537,6 +3540,7 @@ export class Runner {
   steer(st: ThreadState, msg: QueuedSend, queued?: { olderInputs: ReadonlySet<string> }): void {
     const { rt } = st;
     const turn = rt.turn!;
+    msg = this.withClosedReviews(st, msg);
     const event = this.emit(st, { ...userMessage(msg), ...(queued ? { sentAs: msg.turnId } : {}) }, turn.turnId);
     this.markOlderInputs(st, msg, queued?.olderInputs);
     this.dropKeptWait(st, msg);
@@ -3626,13 +3630,16 @@ export class Runner {
   // message rather than once, as he moves between the two. The transcript
   // keeps what he typed. "Phone app", not "iPhone app": the origin doesn't say
   // which, and an Android phone (android-native/, or Keith's) sends the same.
-  forAgent(msg: { text: string; origin?: MessageOrigin; beforeMessage?: true }): string {
+  // One that closed reviews says which the same way (closedReviewsNote).
+  forAgent(msg: { text: string; origin?: MessageOrigin; beforeMessage?: true; closedReviews?: ClosedReview[] }): string {
     const from = !msg.origin && msg.text.startsWith(CONNECTED_AGENT_PREFIX) ? `\n\n${CONNECTED_AGENT_RULES}` : '';
     if (msg.beforeMessage) return `${msg.text}${from}\n\nThis ${msg.origin === 'schedule' ? 'reminder' : 'message'} was queued before a later message in this thread. Follow the later instructions, including any request to stop.`;
-    if (msg.origin !== 'phone') return `${msg.text}${from}`;
+    const reviews = closedReviewsOf(msg.closedReviews);
+    const closed = reviews.length ? `${closedReviewsNote(reviews)}\n` : '';
+    if (msg.origin !== 'phone') return `${closed}${msg.text}${from}`;
     const atMac = this.atMac?.();
     const where = atMac === true ? ', at the Mac' : atMac === false ? ', away from the Mac' : '';
-    return `[Sent from the phone app${where}]\n${msg.text}`;
+    return `[Sent from the phone app${where}]\n${closed}${msg.text}`;
   }
 
   private applyPersistentOnce(st: ThreadState, input: UserInput, turnId: string): void {
@@ -3676,6 +3683,7 @@ export class Runner {
     // again (startSession), which covers the paths that don't come by here.
     const checked = this.ownInput(st, { text: msg.text, images: msg.images });
     if (checked.text !== msg.text || checked.images !== msg.images) msg = { ...msg, text: checked.text, images: checked.images };
+    msg = this.withClosedReviews(st, msg);
     // New work (a review's answer comes this way without sendTo).
     rt.reviewPausedByStop = undefined;
     delete rec.finished;
@@ -3935,6 +3943,7 @@ export class Runner {
       delete rec.interruptedMessages;
       delete rec.interruptedCeilings;
       delete rec.messageRecoveries;
+      delete rec.closedReviews;
     }
     if (command && rt.turn) {
       rt.turn.command = true;
@@ -4807,6 +4816,7 @@ export class Runner {
         const named = r.answered ?? (r.answers !== undefined ? [r.answers] : r.own ? [] : turn.messages.slice(0, 1));
         const last = Math.max(-1, ...named.map((id) => turn.messages.indexOf(id)));
         if (last >= 0) turn.messages.splice(0, last + 1);
+        this.heardClosedReviews(st, r, named);
         if (turn.messages.length && (r.queuedTurns === 0 || r.errorKind === 'usageLimit')) {
           // The CLI has nothing left to run, so a message sent during the
           // turn went nowhere (an error ended its queue). Say so rather than
@@ -8758,6 +8768,7 @@ export class Runner {
       else rec.vaultViews = before.views;
       throw e;
     }
+    this.saidClosedReviews(st, message);
     if (!vault) return;
     rec.vaultInFlight = true;
     rec.vaultNewsAt = this.store.log(rec.id).lastSeq;

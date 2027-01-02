@@ -47,6 +47,7 @@ export function userMessage(msg: QueuedSend): EventBody {
     ...(msg.reply ? { reply: msg.reply } : {}),
     ...(msg.scheduleId ? { scheduleId: msg.scheduleId } : {}),
     ...(msg.reviewId ? { reviewId: msg.reviewId, reviewResponse: msg.reviewResponse } : {}),
+    ...(msg.closedReviews ? { closedReviews: msg.closedReviews } : {}),
     ...(msg.answers?.length ? { answers: msg.answers } : {}),
     ...(msg.editOf ? { editOf: msg.editOf } : {}),
   };

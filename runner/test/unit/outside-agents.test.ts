@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { FakeAccounts, makeHarness, tmpDir, withCodex } from '../helpers/fakes.ts';
+import { makePng } from '../helpers/png.ts';
 import { PATIENCE_MS } from '../helpers/patience.ts';
 import { OUTSIDE_SEND_REASON, OUTSIDE_TB_REASON } from '../../src/adapters/claude/adapter.ts';
 import { SessionNotFoundError } from '../../src/adapters/types.ts';
@@ -22,6 +23,7 @@ import { Projects } from '../../src/projects.ts';
 import { fromMike } from '../../src/runner/messages.ts';
 import { COLD_COMPACT_MIN_TOKENS } from '../../src/runner/cold-compact.ts';
 import { HELD_AGENT_HEAD, HELD_MAIL_HEAD } from '../../src/runner/mail.ts';
+import { closedReviewsNote } from '../../src/runner/reviews.ts';
 import { CONNECTED_AGENT_RULES, heldMode, holdOfNote, outsideNote, OUTSIDE_LIFTED, OUTSIDE_LIFTED_BY_SETTING, strictest } from '../../src/runner/outside.ts';
 import { SettingsService } from '../../src/settings.ts';
 import { toMessageDoc } from '../../src/sync.ts';
@@ -783,6 +785,9 @@ test("outside agents: what else was sent into a turn one started isn't lost when
     assert.equal(gone.opts.resume, true);
     // Into the same turn, while its CLI is still starting.
     h.runner.send(id, 'Tests pass', [], { notOwner: true, ceiling: 'full' });
+    const picture = path.join(h.dir('site'), 'a.png');
+    fs.writeFileSync(picture, makePng(2, 2));
+    const { review } = h.runner.createReview(id, { title: 'Account picker', options: [{ id: 'A', title: 'First', path: picture }] });
     h.runner.send(id, 'Wait for me first', [], { origin: 'phone' });
     assert.deepEqual(h.runner.threads.get(id)!.rec.queue, [], 'sent into it, not queued');
     if (why === 'off') h.flip({ on: false });
@@ -799,6 +804,7 @@ test("outside agents: what else was sent into a turn one started isn't lost when
     assert.ok(!fresh.some((t) => t.includes('Ship it')), why);
     for (const words of ['Tests pass', 'Wait for me first']) assert.equal(fresh.join('\n').split(words).length - 1, 1, `${words}, once`);
     assert.ok(fresh.findIndex((t) => t.includes('Tests pass')) < fresh.findIndex((t) => t.includes('Wait for me first')), 'in order');
+    assert.ok(fresh.at(-1)!.endsWith(`${closedReviewsNote([review])}\nWait for me first`), 'with the review it closed');
     assert.equal(h.notes(id).filter((n) => n.includes('from the connected agent "Claude" was waiting here')).length, 1);
     assert.equal(h.runner.get(id).outside, undefined, 'and his lift the hold');
     // As he sent it: his, from his phone.

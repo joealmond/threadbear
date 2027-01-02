@@ -48,7 +48,10 @@ except Exception: pass' "$RUNNER_JSON"
 KEEP="$HOME/Library/Caches/Threadbear/parity"
 REMOTE=.cache/threadbear-parity
 mkdir -p "$KEEP"
-SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10)
+# Gives up two minutes after the host stops answering. On 1 Jan 2027 this Mac
+# slept mid-run on a flat battery: the host's guard ended the run there, and
+# the ssh here would have waited out the two-hour limit.
+SSH=(ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 -o ServerAliveCountMax=4)
 
 if [ "${1:-}" = "--check" ]; then
   # The gallery on disk can still be waiting for the visual check.

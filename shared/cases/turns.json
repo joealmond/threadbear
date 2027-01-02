@@ -361,6 +361,18 @@
       "expect": ["m1", "note 2", "reply 4", "Worked for 10m 20s: tools 5", "m6"]
     },
     {
+      "name": "a note from before any of the turn's work goes over it, as on the Mac (an outside agent's hold, 1 Jan)",
+      "input": { "busy": false, "messages": [
+        {"seq": 1, "role": "user", "text": "[Sent by the connected agent \"Claude\"]\n\nIs the release out?", "at": 0, "turn": "t1"},
+        {"seq": 2, "role": "note", "text": "An agent outside Threadbear started this, so until you next write here its agent works on Auto and asks you before sending anything.", "at": 0},
+        {"seq": 3, "role": "tool", "text": "Read the releases", "at": 5, "turn": "t1"},
+        {"seq": 4, "role": "note", "text": "Moved to alex@example.org.", "at": 6},
+        {"seq": 5, "role": "tool", "text": "Read the tags", "at": 7, "turn": "t1"},
+        {"seq": 6, "role": "assistant", "text": "Version 2.4 is out.", "at": 10, "turn": "t1"}
+      ] },
+      "expect": ["m1", "note 2", "Worked for 10s: tools 3 5", "note 4", "m6"]
+    },
+    {
       "name": "one kept for an agent that waits for the user is drawn from its note",
       "input": { "busy": false, "messages": [
         {"seq": 1, "role": "user", "text": "Ask Priya", "at": 0, "turn": "t1"},

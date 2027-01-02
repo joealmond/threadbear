@@ -1,0 +1,52 @@
+{
+  "release": "2027-01-01",
+  "highlights": [
+    {
+      "kind": "changed",
+      "audience": "public",
+      "title": "See every login’s models in the picker",
+      "text": "If your logins don’t all have the same models, a pool now lists every one. A model only some of them have says which, like Only on research, and picking it moves the thread to a login that has it.",
+      "credit": "Seth Raphael",
+      "media": {
+        "type": "clip",
+        "src": "pool-models.mp4",
+        "alt": "The model picker opens on the Claude pool. Mythos 5.2 says Only on research. Picking it changes the thread’s model to Mythos 5.2.",
+        "poster": "pool-models.webp",
+        "width": 1060,
+        "height": 1180
+      }
+    },
+    {
+      "kind": "fixed",
+      "audience": "public",
+      "title": "Get the sidebar back after you hide it",
+      "text": "Right-click the sidebar and its menu now says Collapse Sidebar. Click an icon on the left to bring it back. It used to say Close, and the icons couldn’t bring the list back.",
+      "media": {
+        "type": "clip",
+        "src": "collapse-sidebar.mp4",
+        "alt": "Right-clicking the sidebar opens a menu. Collapse Sidebar folds it away, and clicking Projects on the left brings it back.",
+        "poster": "collapse-sidebar.webp",
+        "width": 1852,
+        "height": 1120
+      }
+    }
+  ],
+  "added": [
+    {
+      "text": "If you make plugins, a panel that runs its own server can now show a count on its icon.",
+      "credit": "Crispaul Obana"
+    }
+  ],
+  "changed": [
+    "The Mac download is now signed and checked by Apple, so your Mac can tell it really came from Mike.",
+    "The right-click menu on a panel shows the shortcut for closing it."
+  ],
+  "fixed": [
+    "A plugin you hadn’t used for a while could be stopped as soon as you went back to it.",
+    "Updating Threadbear could send all your threads’ history to Convex again, which used up your allowance.",
+    {
+      "text": "On macOS 15, a page an agent showed you to review could speak out loud while its picture was being made.",
+      "credit": "George Clark"
+    }
+  ]
+}

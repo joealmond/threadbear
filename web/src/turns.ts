@@ -203,19 +203,18 @@ export function fold<M extends TurnMessage>(messages: M[], busy: boolean, keepTu
   for (const m of notes) {
     const after = out.findIndex((item) => (placedSeq(item) ?? -Infinity) > m.seq);
     const at = after < 0 ? out.length : after;
-    if (bringsReply(m)) {
-      // The message that started the work goes over it, with the notes from
-      // before it, when the work is all from after.
-      let k = at - 1;
-      while (out[k]?.kind === 'note' || out[k]?.kind === 'reply') k -= 1;
-      const above = out[k];
-      if (above?.kind === 'worked' && startsAt(above) > m.seq) {
-        out.splice(k, 1);
-        out.splice(at - 1, 0, { kind: 'reply', m }, above);
-        continue;
-      }
+    const item: Item<M> = { kind: bringsReply(m) ? 'reply' : 'note', m };
+    // A note, or the message that started the work, goes over it with the
+    // notes from before it, when the work is all from after.
+    let k = at - 1;
+    while (out[k]?.kind === 'note' || out[k]?.kind === 'reply') k -= 1;
+    const above = out[k];
+    if (above?.kind === 'worked' && startsAt(above) > m.seq) {
+      out.splice(k, 1);
+      out.splice(at - 1, 0, item, above);
+      continue;
     }
-    out.splice(at, 0, { kind: bringsReply(m) ? 'reply' : 'note', m });
+    out.splice(at, 0, item);
   }
   return out;
 }

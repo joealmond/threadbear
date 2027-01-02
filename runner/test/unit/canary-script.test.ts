@@ -50,3 +50,11 @@ test('a failed first turn points to its evidence without diagnosing a sign-out',
   assert.match(branch, /events on \$\{r\.name\} say why/, 'point to the recorded failure');
   assert.doesNotMatch(branch, /signed.out|auth status/, 'the canary has not checked that login');
 });
+
+// 1 Jan 2027: run by hand in a thread, it asked a sleeping Cloud for a thread.
+// An agent's request never wakes Cloud, so that failed and stayed queued.
+test('a run from a thread skips a sleeping Cloud before asking it for anything', () => {
+  const text = fs.readFileSync(file, 'utf8');
+  const skip = text.indexOf('if (IN_THREAD && r.wakeUntil');
+  assert.ok(skip > 0 && skip < text.indexOf('await check(r)'), 'looked at before the check');
+});

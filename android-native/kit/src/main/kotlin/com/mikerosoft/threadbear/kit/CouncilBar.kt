@@ -102,12 +102,15 @@ enum class CouncilPose(val picture: CouncilPicture) {
     }
 }
 
+/** The dot before a name: amber, red and green, as on the Mac. */
+enum class CouncilDot { WORKING, OUT, SETTLED }
+
 /**
  * One bear on the message box's top edge. [id] stays with the model while
  * its place moves (the chair sitting down in the middle); a lab can be there
  * twice, as a seat and as the chair, so it isn't only the name.
  */
-data class CouncilSeat(val id: String, val name: String, val status: String, val bear: String, val pose: CouncilPose) {
+data class CouncilSeat(val id: String, val name: String, val status: String, val bear: String, val pose: CouncilPose, val dot: CouncilDot) {
     /** What it's doing, without the name its status starts with: "running Evidence 1". */
     val caption: String
         get() {
@@ -134,7 +137,8 @@ data class CouncilSeat(val id: String, val name: String, val status: String, val
             val met = mutableMapOf<String, Int>()
             val sent = models.map { m ->
                 val nth = met.merge(m.name, 1, Int::plus)
-                CouncilSeat("${m.name}#$nth", m.name, m.status, bear(m.name), CouncilPose.of(m))
+                val dot = if (m.active) CouncilDot.WORKING else if (m.out) CouncilDot.OUT else CouncilDot.SETTLED
+                CouncilSeat("${m.name}#$nth", m.name, m.status, bear(m.name), CouncilPose.of(m), dot)
             }
             val (chairs, rest) = sent.partition { it.pose == CouncilPose.JUDGING }
             return rest.take(2) + chairs + rest.drop(2)

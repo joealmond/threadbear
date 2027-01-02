@@ -95,17 +95,16 @@ public enum Turns {
         var out = foldTurns(body, busy: busy, keepTurn: keepTurn)
         for note in notes {
             let at = out.firstIndex { ($0.placedSeq ?? .min) > note.seq } ?? out.count
-            if bringsReply(note) {
-                // The message that started the work goes over it, with the
-                // notes from before it, when the work is all from after.
-                let above = out[..<at].lastIndex { if case .note = $0 { false } else if case .reply = $0 { false } else { true } }
-                if let above, case let .worked(w) = out[above], let first = w.items.first?.placedSeq, first > note.seq {
-                    let work = out.remove(at: above)
-                    out.insert(contentsOf: [.reply(note), work], at: at - 1)
-                    continue
-                }
+            let item: ThreadItem = bringsReply(note) ? .reply(note) : .note(note)
+            // A note, or the message that started the work, goes over it with
+            // the notes from before it, when the work is all from after.
+            let above = out[..<at].lastIndex { if case .note = $0 { false } else if case .reply = $0 { false } else { true } }
+            if let above, case let .worked(w) = out[above], let first = w.items.first?.placedSeq, first > note.seq {
+                let work = out.remove(at: above)
+                out.insert(contentsOf: [item, work], at: at - 1)
+                continue
             }
-            out.insert(bringsReply(note) ? .reply(note) : .note(note), at: at)
+            out.insert(item, at: at)
         }
         return out
     }

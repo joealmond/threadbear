@@ -201,18 +201,17 @@ object Turns {
         val out = foldTurns(body, busy, keepTurn).toMutableList()
         for (note in notes) {
             val at = out.indexOfFirst { (it.placedSeq ?: Int.MIN_VALUE) > note.seq }.takeIf { it >= 0 } ?: out.size
-            if (bringsReply(note)) {
-                // The message that started the work goes over it, with the
-                // notes from before it, when the work is all from after.
-                val k = out.subList(0, at).indexOfLast { it !is ThreadItem.Note && it !is ThreadItem.Reply }
-                val above = out.getOrNull(k) as? ThreadItem.Worked
-                if (above != null && (above.worked.items.firstOrNull()?.placedSeq ?: Int.MIN_VALUE) > note.seq) {
-                    out.removeAt(k)
-                    out.addAll(at - 1, listOf(ThreadItem.Reply(note), above))
-                    continue
-                }
+            val item = if (bringsReply(note)) ThreadItem.Reply(note) else ThreadItem.Note(note)
+            // A note, or the message that started the work, goes over it with
+            // the notes from before it, when the work is all from after.
+            val k = out.subList(0, at).indexOfLast { it !is ThreadItem.Note && it !is ThreadItem.Reply }
+            val above = out.getOrNull(k) as? ThreadItem.Worked
+            if (above != null && (above.worked.items.firstOrNull()?.placedSeq ?: Int.MIN_VALUE) > note.seq) {
+                out.removeAt(k)
+                out.addAll(at - 1, listOf(item, above))
+                continue
             }
-            out.add(at, if (bringsReply(note)) ThreadItem.Reply(note) else ThreadItem.Note(note))
+            out.add(at, item)
         }
         return out
     }

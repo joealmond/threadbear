@@ -4,18 +4,22 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import zlib from 'node:zlib';
-import { makeHarness, tick } from '../helpers/fakes.ts';
+import { FakeAccounts, makeHarness, tick, withCodex } from '../helpers/fakes.ts';
 import { makePng } from '../helpers/png.ts';
 import { buildThreadbearTools, pageProblemsNote } from '../../src/threadbear-mcp.ts';
 import type { DrawnPage, PageProblem } from '../../src/page-stills.ts';
 import { pageSize, pageSizeFor, stills, withCharset } from '../../src/review-media.ts';
 import { PASSED_OVER_TAIL, fitReview, keepPictureMarkers, drawsOnlyByScript, picturesOfPages, webLinksOnly } from '../../src/reviews.ts';
 import type { ImageRef, ReviewDraft } from '../../src/protocol.ts';
+import { closedReviewsNote } from '../../src/runner/reviews.ts';
+import { COLD_COMPACT_MIN_TOKENS } from '../../src/runner/cold-compact.ts';
+import { closedReviewsOf } from '../../src/store.ts';
+import { SessionNotFoundError } from '../../src/adapters/types.ts';
+import { toMessageDoc } from '../../src/sync.ts';
 
-function fixture() {
-  const h = makeHarness();
-  const { thread } = h.runner.create({ text: 'Compare these', accountId: 'claude-3' });
-  h.adapter.last.init();
+function fixture(h = makeHarness(), accountId = 'claude-3') {
+  const { thread } = h.runner.create({ text: 'Compare these', accountId });
+  (accountId === 'codex-main' ? h.codex : h.adapter).last.init();
   const source = path.join(h.home, 'mockup.png');
   fs.writeFileSync(source, makePng(120, 80));
   const input = { title: 'Account picker', options: [
@@ -367,6 +371,290 @@ test('a message from the phone supersedes open reviews too', () => {
   h.adapter.last.result();
   h.runner.send(thread.id,'from my phone',[],{origin:'phone'});
   assert.equal(h.runner.getReview(thread.id,review.id).review.status,'superseded');
+  assert.equal(h.adapter.last.sent.at(-1)?.text,`[Sent from the phone app]\n${closedReviewsNote([review])}\nfrom my phone`);
+});
+
+// An agent nobody told went on for hours saying its comparison "remains open",
+// after "Are you still going?" had closed it (1 Jan 2027).
+for (const accountId of ['claude-3', 'codex-main']) {
+  test(`the message that closes reviews says so to its agent alone, once (${accountId})`, () => {
+    const { h, thread, input } = fixture(makeHarness(undefined, {}, { accounts: new FakeAccounts(withCodex()) }), accountId);
+    const s = (accountId === 'codex-main' ? h.codex : h.adapter).last;
+    const { review } = h.runner.createReview(thread.id, input);
+    s.result();
+    h.runner.send(thread.id, 'Are you still going?');
+    assert.equal(
+      s.sent.at(-1)?.text,
+      `[Threadbear note: the user's message closed your review "Account picker" (${review.id}), so they can't answer it any more. If the message doesn't answer it and you still need the decision, put it up again with show_options; don't call it open.]\nAre you still going?`,
+    );
+    // His own words everywhere they're shown, searched or mirrored.
+    const message = h.store.log(thread.id).read(1, 1000).findLast((e) => e.type === 'user.message')!;
+    assert.equal(message.type === 'user.message' && message.text, 'Are you still going?');
+    assert.equal(h.runner.get(thread.id).asked, 'Are you still going?');
+    const mirrored = JSON.stringify(toMessageDoc(thread.id, message));
+    assert.match(mirrored, /"Are you still going\?"/);
+    assert.doesNotMatch(mirrored, /Account picker/);
+    // Into the same turn, two at once; then nothing more to say.
+    const two = ['Menu', 'Colours'].map((title) => h.runner.createReview(thread.id, { ...input, title }).review);
+    h.runner.send(thread.id, 'I like the second');
+    assert.equal(
+      s.sent.at(-1)?.text,
+      `[Threadbear note: the user's message closed your reviews "Menu" (${two[0].id}) and "Colours" (${two[1].id}), so they can't answer them any more. If the message doesn't answer one and you still need the decision, put it up again with show_options; don't call it open.]\nI like the second`,
+    );
+    h.runner.send(thread.id, 'Of both');
+    assert.equal(s.sent.at(-1)?.text, 'Of both');
+  });
+}
+
+test('a queued message says what it closed when it goes, and his next one does if a restart dropped it', () => {
+  const { h, thread, input } = fixture();
+  const s = h.adapter.last;
+  h.runner.send(thread.id, 'First this', [], { queue: true });
+  const { review } = h.runner.createReview(thread.id, input);
+  h.runner.send(thread.id, 'Then tidy up', [], { queue: true });
+  h.runner.send(thread.id, 'And land it', [], { queue: true });
+  assert.equal(h.runner.getReview(thread.id, review.id).review.status, 'superseded');
+  assert.equal(s.sent.length, 1, 'all wait for the turn');
+  s.result();
+  assert.equal(s.sent.at(-1)?.text, 'First this', 'sent before there was a review to close');
+  s.result();
+  assert.equal(s.sent.at(-1)?.text, `${closedReviewsNote([review])}\nThen tidy up`);
+  s.result();
+  assert.equal(s.sent.at(-1)?.text, 'And land it');
+
+  const again = h.runner.createReview(thread.id, input).review;
+  h.runner.send(thread.id, 'Never sent', [], { queue: true });
+  const b = h.restart();
+  assert.deepEqual(b.store.load(thread.id)?.queue, []);
+  b.runner.send(thread.id, 'from the runner', [], { origin: 'runner' });
+  assert.doesNotMatch(b.adapter.last.sent.at(-1)!.text, /Threadbear note/);
+  b.runner.send(thread.id, 'Hello again');
+  assert.equal(b.adapter.last.sent.at(-1)?.text, `${closedReviewsNote([again])}\nHello again`);
+  b.runner.send(thread.id, 'Anyone there?');
+  assert.equal(b.adapter.last.sent.at(-1)?.text, 'Anyone there?');
+});
+
+test('a message stopped before it was read, or sent to a session that had gone, still says what it closed', async () => {
+  const { h, thread, input } = fixture();
+  const { review } = h.runner.createReview(thread.id, input);
+  h.adapter.last.result();
+  h.runner.send(thread.id, 'Are you still going?');
+  h.runner.interrupt(thread.id, { byMike: true });
+  h.adapter.last.result('interrupted', 0, undefined, { usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, queuedTurns: 0 });
+  h.clock.advance(30 * 60_000);
+  await tick();
+  h.runner.send(thread.id, 'Hello?');
+  const note = `${closedReviewsNote([review])}\nAre you still going?`;
+  const gone = h.adapter.last;
+  assert.equal(gone.sent.at(-1)!.text.split(note).length, 2);
+  assert.equal(gone.sent.at(-1)!.text.split('Threadbear note').length, 2);
+  gone.sink.exited(new SessionNotFoundError());
+  assert.notEqual(h.adapter.last, gone);
+  assert.equal(h.adapter.last.sent[0].text.split(note).length, 2);
+});
+
+test('what a message closed is still said, once, when the CLI never took that message', async () => {
+  const { h, thread, input } = fixture();
+  const s = h.adapter.last;
+  const send = s.send.bind(s);
+  const lose = async (text: string) => {
+    const { review } = h.runner.createReview(thread.id, input);
+    s.send = () => {
+      throw new Error('CLI unavailable');
+    };
+    try {
+      h.runner.send(thread.id, text);
+    } catch (e) {
+      assert.match(String(e), /CLI unavailable/);
+    }
+    await tick();
+    s.send = send;
+    assert.equal(h.runner.getReview(thread.id, review.id).review.status, 'superseded');
+    return closedReviewsNote([review]);
+  };
+  const said = () => s.sent.at(-1)!.text;
+  const endTurn = () => {
+    while (h.runner.mustGet(thread.id).rt.turn) s.result();
+  };
+  // Into a running turn, then starting one.
+  const first = await lose('Are you still going?');
+  h.runner.send(thread.id, 'Hello?');
+  assert.equal(said(), `${first}\nHello?`);
+  endTurn();
+  const second = await lose('Still there?');
+  assert.equal(h.events(thread.id).findLast((e) => e.type === 'turn.completed')?.outcome, 'failed');
+  h.runner.send(thread.id, 'Well?');
+  assert.equal(said(), `${second}\nWell?`);
+  // One out of reach goes in front of whatever is sent next (runner/unheard.ts), and says it there.
+  for (const origin of ['runner', 'phone'] as const) {
+    endTurn();
+    const third = await lose('Lost on the way');
+    const lost = h.store.log(thread.id).read(1, 1000).findLast((e) => e.type === 'user.message')!;
+    h.runner.mustGet(thread.id).rec.unheard = [{ seq: lost.seq }];
+    h.runner.send(thread.id, 'Carry on', [], { origin });
+    assert.ok(said().includes(`${third}\nLost on the way`));
+    assert.equal(said().split('Threadbear note').length, 2);
+    h.runner.send(thread.id, 'And this');
+    assert.equal(said(), 'And this');
+  }
+});
+
+// The CLI having a message isn't its agent having read it: Codex can refuse the
+// start, and one sent into a turn waits for the step under way.
+test('what a message closed is said again until a message that said so is answered', () => {
+  const { h, thread, input } = fixture();
+  const cli = () => h.adapter.last;
+  const said = () => cli().sent.at(-1)!.text;
+  const close = (title: string, text: string) => {
+    const { review } = h.runner.createReview(thread.id, { ...input, title });
+    h.runner.send(thread.id, text);
+    assert.equal(said(), `${closedReviewsNote([review])}\n${text}`);
+    return review;
+  };
+  cli().result();
+  const picker = close('Account picker', 'Anyone?');
+  const unanswered: Record<string, () => void> = {
+    'a start Codex refused': () => cli().result('failed', undefined, 'turn/start refused'),
+    'failed part way': () => {
+      cli().text('m1', 'Having a look.');
+      cli().result('failed', undefined, 'overloaded');
+    },
+    'never given to the CLI': () => {
+      const id = cli().sent.at(-1)!.id!;
+      cli().result('completed', undefined, undefined, { answered: [id], unreceived: [id] });
+    },
+    'its CLI died': () => cli().sink.exited(new Error('The CLI died.')),
+  };
+  for (const [why, end] of Object.entries(unanswered)) {
+    end();
+    assert.equal(h.runner.mustGet(thread.id).rt.turn, undefined, why);
+    h.runner.send(thread.id, 'Hello?');
+    assert.equal(said(), `${closedReviewsNote([picker])}\nHello?`, why);
+  }
+  // Sent into that turn, which answers the first and drops this.
+  const menu = close('Menu', 'And this?');
+  cli().text('m2', 'Done with the first.');
+  cli().result('completed', undefined, undefined, { queuedTurns: 0 });
+  h.runner.send(thread.id, 'Well?');
+  assert.equal(said(), `${closedReviewsNote([menu])}\nWell?`);
+  cli().result();
+  // A turn in parts: the first fails, then Codex takes one sent in after
+  // another it refused, which it holds for its next.
+  const colours = close('Colours', 'One');
+  const fonts = close('Fonts', 'Two');
+  cli().result('failed', undefined, 'API overloaded', { queuedTurns: 1 });
+  h.runner.send(thread.id, 'Three');
+  assert.equal(said(), `${closedReviewsNote([colours])}\nThree`);
+  cli().result('completed', undefined, undefined, { answered: [cli().sent.at(-1)!.id!], queuedTurns: 1 });
+  h.runner.send(thread.id, 'Four');
+  assert.equal(said(), `${closedReviewsNote([fonts])}\nFour`);
+  cli().result();
+  h.runner.send(thread.id, 'Thanks');
+  assert.equal(said(), 'Thanks');
+});
+
+test('a message stopped while its thread compacted first says what it closed once, in front of his next', async () => {
+  const { h, thread, input } = fixture();
+  const { review } = h.runner.createReview(thread.id, input);
+  h.adapter.last.out({ kind: 'context', contextTokens: COLD_COMPACT_MIN_TOKENS });
+  h.adapter.last.result();
+  h.clock.advance(3 * 60 * 60_000);
+  h.runner.send(thread.id, 'Are you still going?');
+  await tick(8);
+  const cli = h.adapter.last;
+  assert.match(cli.sent.at(-1)!.text, /^\/compact /);
+  h.runner.interrupt(thread.id, { byMike: true });
+  cli.result('interrupted');
+  await tick(8);
+  h.runner.send(thread.id, 'Hello?');
+  await tick(8);
+  cli.result();
+  await tick(8);
+  const { text } = cli.sent.at(-1)!;
+  assert.match(text, /Hello\?$/);
+  assert.ok(text.includes(`${closedReviewsNote([review])}\nAre you still going?`));
+  assert.equal(text.split('Threadbear note').length, 2);
+  h.runner.send(thread.id, 'Anyone there?');
+  assert.equal(cli.sent.at(-1)?.text, 'Anyone there?');
+});
+
+test('what a slash command closed waits for his next words, not a reminder, another agent or an answer', async () => {
+  const { h, thread, input } = fixture();
+  const s = h.adapter.last;
+  const { review } = h.runner.createReview(thread.id, input);
+  s.result();
+  h.runner.send(thread.id, '/compact');
+  await tick();
+  assert.equal(s.sent.at(-1)?.text, '/compact');
+  s.result();
+  h.runner.send(thread.id, `Look at "${review.title}" (${review.id}) again`, [], { origin: 'schedule' });
+  h.runner.send(thread.id, '[Sent by the agent in the thread "Other" (abcd1234)]\n\nhello');
+  const other = h.runner.createReview(thread.id, input).review;
+  h.runner.respondReview(thread.id, other.id, 0, { pickedId: 'A', notes: {} });
+  s.result();
+  s.result();
+  assert.match(s.sent.at(-1)!.text, /^Review: Account picker/);
+  assert.ok(!s.sent.some((m) => m.text.includes('Threadbear note')));
+  h.runner.send(thread.id, 'Where were we?');
+  assert.equal(s.sent.at(-1)?.text, `${closedReviewsNote([review])}\nWhere were we?`);
+});
+
+test('a cleared conversation hears nothing of the reviews it had', async () => {
+  for (const accountId of ['claude-3', 'codex-main']) {
+    const { h, thread, input } = fixture(makeHarness(undefined, {}, { accounts: new FakeAccounts(withCodex()) }), accountId);
+    const cli = accountId === 'codex-main' ? h.codex : h.adapter;
+    const { review } = h.runner.createReview(thread.id, input);
+    cli.last.result();
+    h.runner.send(thread.id, '/clear');
+    h.runner.send(thread.id, 'Start again');
+    await tick();
+    assert.equal(h.runner.getReview(thread.id, review.id).review.status, 'superseded');
+    if (accountId === 'claude-3') cli.last.result();
+    await tick();
+    assert.equal(cli.last.sent.at(-1)?.text, 'Start again', accountId);
+  }
+});
+
+test('an edited message says again what it closed, and nothing of a review made since', async () => {
+  const { h, thread, input } = fixture();
+  h.adapter.rewind = async () => ({ resumeAt: 'entry-1' });
+  const { review } = h.runner.createReview(thread.id, input);
+  h.adapter.last.result();
+  const { turnId } = h.runner.send(thread.id, 'Are you still going');
+  const since = h.runner.createReview(thread.id, { ...input, title: 'Made since' }).review;
+  h.adapter.last.result();
+  const seqOf = (id: string) => h.store.log(thread.id).read(1, 1000).find((e) => e.type === 'user.message' && e.turnId === id)!.seq;
+  await h.runner.editMessage(thread.id, seqOf(turnId), 'Are you still going, or stuck?');
+  assert.equal(h.runner.getReview(thread.id, since.id).review.status, 'superseded');
+  assert.equal(h.adapter.last.sent.at(-1)?.text, `${closedReviewsNote([review])}\nAre you still going, or stuck?`);
+  // And one stopped before it was read, which was saved for his next message.
+  const next = h.runner.createReview(thread.id, input).review;
+  h.adapter.last.result();
+  const stopped = h.runner.send(thread.id, 'Hello');
+  h.runner.interrupt(thread.id, { byMike: true });
+  h.adapter.last.result('interrupted', 0, undefined, { usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, queuedTurns: 0 });
+  h.clock.advance(30 * 60_000);
+  await tick();
+  assert.deepEqual(h.runner.mustGet(thread.id).rec.interruptedMessages, [seqOf(stopped.turnId)]);
+  await h.runner.editMessage(thread.id, seqOf(stopped.turnId), 'Hello again');
+  assert.equal(h.adapter.last.sent.at(-1)?.text, `${closedReviewsNote([next])}\nHello again`);
+});
+
+test('closed reviews another runner wrote are read only as a review could be, and a title brings no picture', () => {
+  for (const junk of [undefined, null, {}, 'x', 5]) assert.deepEqual(closedReviewsOf(junk), []);
+  const { h, thread } = fixture();
+  h.adapter.last.result();
+  const { rec } = h.runner.mustGet(thread.id);
+  const menu = { id: 'menu-1', title: 'Menu [Picture 1]' };
+  rec.closedReviews = [null, 5, {}, { id: 'a\nb', title: 'x' }, { id: 'ok', title: 5 }, { id: 'ok', title: 'x'.repeat(201) }, { ...menu, by: {} }] as never;
+  h.store.save(rec);
+  const b = h.restart();
+  b.runner.send(thread.id, 'Hello');
+  assert.equal(b.adapter.last.sent.at(-1)?.text, `${closedReviewsNote([menu])}\nHello`);
+  assert.match(closedReviewsNote([menu]), /"Menu \(Picture 1\)" \(menu-1\)/);
+  // Or on a row of its log. Codex's app server refuses a message with half an emoji in it.
+  assert.equal(h.runner.forAgent({ text: 'Hello', closedReviews: [null] as never }), 'Hello');
+  assert.equal(h.runner.forAgent({ text: 'Hello', closedReviews: [{ id: 'half', title: '\ud83d' }] }), `${closedReviewsNote([{ id: 'half', title: '\ufffd' }])}\nHello`);
 });
 
 // An option's several shots used to be options of their own (A2, A3) that
@@ -1287,6 +1575,7 @@ test('a message closes a review with one named question, not one put off with De
   h.runner.send(thread.id, 'They all said yes, no need to hide anyone');
   assert.equal(h.runner.getReview(thread.id, single.id).review.status, 'superseded');
   assert.equal(h.runner.getReview(thread.id, several.id).review.status, 'pending');
+  assert.equal(h.adapter.last.sent.at(-1)?.text, `${closedReviewsNote([single])}\nThey all said yes, no need to hide anyone`);
   // Words alone answer one named question, as a phone sends them; not one of several.
   const words = ask(['Faces']);
   h.runner.respondReview(thread.id, words.id, 0, { notes: {}, reply: 'Neither, try a wider shot' });
@@ -1296,6 +1585,9 @@ test('a message closes a review with one named question, not one put off with De
   h.runner.send(thread.id, 'Carry on');
   const open = h.runner.listReviews(thread.id).reviews;
   assert.deepEqual(open.map((r) => r.options.map((o) => o.question)), [['Light']]);
+  // Behind the two answers, with nothing in front: the one left stays open.
+  for (let i = 0; i < 3; i++) h.adapter.last.result();
+  assert.equal(h.adapter.last.sent.at(-1)?.text, 'Carry on');
 });
 
 test('deciding later keeps the offline page and its local files after a restart', (t) => {

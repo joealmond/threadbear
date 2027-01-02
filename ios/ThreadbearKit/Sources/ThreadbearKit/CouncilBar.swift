@@ -154,6 +154,9 @@ extension PhoneCouncil {
         public func file(_ bear: Bear) -> String { "council_\(bear.rawValue)_\(rawValue)" }
     }
 
+    /// The dot before a name: amber, red and green, as on the Mac.
+    public enum Dot: Sendable, Hashable { case working, out, settled }
+
     /// A model in its place along the message box.
     public struct Seat: Sendable, Hashable, Identifiable {
         /// Stays the same as poses change and the judge sits down: the name,
@@ -162,6 +165,7 @@ extension PhoneCouncil {
         public var name: String
         public var bear: Bear
         public var pose: Pose
+        public var dot: Dot
         /// What it's doing, without the name it starts with, which is over it.
         public var caption: String
         /// The runner's whole line, for a screen reader.
@@ -175,7 +179,7 @@ extension PhoneCouncil {
             let nth = seen[model.name, default: 0]
             seen[model.name] = nth + 1
             return Seat(id: "\(model.name)#\(nth)", name: model.name, bear: Bear(name: model.name), pose: model.shownPose,
-                        caption: model.caption, status: model.status)
+                        dot: model.active ? .working : model.out ? .out : .settled, caption: model.caption, status: model.status)
         }
         var seats = all.filter { $0.pose != .judging }
         seats.insert(contentsOf: all.filter { $0.pose == .judging }, at: min(2, seats.count))

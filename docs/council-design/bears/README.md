@@ -40,6 +40,8 @@ minutes, Finish now and Stop, with a hairline under it.
   keyboard up, one on its side), the bears go and the strip stays.
 - With action chips on the box's edge (the Mac), the bears sit behind them and
   the bubble goes, as the names are where it would be.
+- Before each name, a small dot: amber while it's `active`, red when `out`,
+  else green.
 - The status shown is `status` without the name it starts with. A screen
   reader gets `status` whole, and none of the pictures.
 - The chair (`judging`) sits between the second and third seats; the rest

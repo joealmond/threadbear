@@ -75,10 +75,11 @@ When('the outside agent {string} sends this thread {string}', async function (th
   await this.app.do({ cmd: 'send', text: `[Sent by the connected agent "${name}"]\n\n${words}` });
 });
 
-Then("the outside agent's message is one line saying {string} with no thread chip", async function (this: ThreadbearWorld, gist: string) {
+Then("the outside agent's message is one line from {string} saying {string} with no thread chip", async function (this: ThreadbearWorld, sender: string, gist: string) {
   const row = await this.until(`a folded message saying "${gist}"`, (d) =>
     d.transcript.rows.findLast((r) => r.kind === 'user' && r.gist === gist && r.expanded === false && (r.height ?? 0) > 0 && (r.height ?? 0) <= 40),
   );
+  assert.equal(row.sender, sender);
   assert.deepEqual(row.chips ?? [], []);
 });
 

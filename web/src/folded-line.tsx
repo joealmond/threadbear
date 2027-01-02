@@ -41,7 +41,7 @@ export function FoldedLine({ folded, onOpen, fullId }: { folded: Extract<Folded,
           {name}
         </a>
       ) : (
-        <span className="folded-msg-name thread-chip">{name}</span>
+        <span className={`folded-msg-name thread-chip${folded.threadId ? '' : ' outside'}`}>{name}</span>
       )}
       {folded.gist ? <span className="folded-msg-gist">{folded.gist}</span> : null}
       <Icon.Chevron className="folded-msg-chev" />

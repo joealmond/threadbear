@@ -93,6 +93,12 @@ later that day.
   the user's message spoke of one, or an agent did so unasked),
   that running this script is what the thread is for, and that installing
   packages the usual way and removing the script's own files are fine.
+  A script's author is asked to say in a `# Tried:` comment how long it
+  took and what it used, and the brief says to check that claim and to judge heavy
+  work by what the run takes. (On 1 Jan 2027 a seat turned down 72 short
+  transcriptions as too heavy for the Mac. Their author had just run them
+  there in 56 seconds and said so, but only its code was read.) The chair
+  and the author are asked for one light enough for the user's rules.
   Anything else is still a reason to refuse, no permission is loosened,
   and a refused script is reported, never run by the runner or passed to
   another seat. The

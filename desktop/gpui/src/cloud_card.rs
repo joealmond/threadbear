@@ -571,13 +571,21 @@ impl Threadbear {
         self.cloud.error = None;
         cx.notify();
         let going = crate::call(self.client.clone(), "cloudRunner.sprites", json!({}));
-        cx.spawn_in(window, async move |this, cx| {
+        // `update_in` goes to whichever window drew the app last, so the
+        // question sometimes came up in the main one, behind Settings.
+        let pressed_in = window.window_handle();
+        cx.spawn(async move |this, cx| {
             // Fly not answering doesn't stop them deleting it.
             let count = going.await.ok().and_then(|v| v["count"].as_u64());
-            this.update_in(cx, |t, window, cx| {
+            // On its own, as that window may have been closed meanwhile.
+            this.update(cx, |t, cx| {
                 t.cloud.busy = None;
-                t.confirm_delete_cloud(id, count, window, cx);
                 cx.notify();
+            })
+            .ok();
+            cx.update_window(pressed_in, |_, window, cx| {
+                this.update(cx, |t, cx| t.confirm_delete_cloud(id, count, window, cx))
+                    .ok();
             })
             .ok();
         })

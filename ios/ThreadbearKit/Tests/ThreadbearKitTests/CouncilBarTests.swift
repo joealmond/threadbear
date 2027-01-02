@@ -69,6 +69,17 @@ import Testing
         #expect(seats([]).isEmpty)
     }
 
+    /// As on the Mac: working first, then out, else it's had its say.
+    @Test func eachNameHasTheMacsDot() {
+        let models: [PhoneCouncil.Model] = [
+            .init(name: "Codex", status: "Codex answered"),
+            .init(name: "Grok", status: "", active: true),
+            .init(name: "Gemini", status: "", out: true),
+            .init(name: "Claude", status: "", active: true, out: true),
+        ]
+        #expect(PhoneCouncil(stage: "measuring", startedAt: "", models: models).seats.map(\.dot) == [.settled, .working, .out, .working])
+    }
+
     @Test func wideNeedsRoomForTheWords() {
         #expect(PhoneCouncil.isWide(across: 540, bears: 3))
         #expect(!PhoneCouncil.isWide(across: 539, bears: 3))

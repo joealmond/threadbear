@@ -41,7 +41,10 @@ impl ThreadPane {
                 "arrow.turn.down.right",
                 div()
                     .flex_none()
-                    .max_w(relative(0.4))
+                    // A thread's title gives way to the gist; an outside
+                    // agent's name is cut only past 60%, as "outside
+                    // Threadbear" is its point (1 Jan 2027: cut at 40%).
+                    .max_w(relative(if h.connected.is_some() { 0.6 } else { 0.4 }))
                     .flex()
                     .child(self.sender_chip(&format!("agent-{ix}"), &h, 16., cx))
                     .into_any_element(),

@@ -1522,18 +1522,10 @@ impl ThreadPane {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         // An agent outside Threadbear has no thread to open.
-        if let Some(name) = &header.connected {
-            return div()
-                .min_w_0()
-                .truncate()
-                .child(format!("{name}, outside Threadbear"))
-                .into_any_element();
+        let name = header.sender_name();
+        if header.connected.is_some() {
+            return div().min_w_0().truncate().child(name).into_any_element();
         }
-        let name = if header.title.is_empty() {
-            header.thread_id.clone()
-        } else {
-            header.title.clone()
-        };
         // The runner's header carries the sender's 8-character prefix
         // (threadbear-mcp.ts `from`), not its whole id, so it's looked up
         // through the index that knows prefixes, as the Swift app did.

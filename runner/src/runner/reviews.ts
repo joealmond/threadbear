@@ -6,10 +6,11 @@ import type { Runner } from '../runner.ts';
 import type { RunnerPart } from './part.ts';
 import { fitReview, keepPictureMarkers, reviewImages, reviewInput, reviewDraft, reviewReply, sameDraft, type ReviewInput } from '../reviews.ts';
 import type { ImageRef } from '../protocol.ts';
-import type { DesignReview, ReviewDraft, ReviewUserMark } from '../protocol.ts';
+import type { ClosedReview, DesignReview, PersistedEvent, ReviewDraft, ReviewUserMark } from '../protocol.ts';
 import { ErrorCode, RpcError } from '../protocol.ts';
+import type { TurnResult, UserInput } from '../adapters/types.ts';
 import { movingPacked, PACKED_REFUSAL } from '../moves.ts';
-import type { QueuedSend } from '../store.ts';
+import { closedReviewsOf, cutOut, type QueuedSend } from '../store.ts';
 import { parkRecord } from '../place.ts';
 import { copyImageInto, extForMediaType, imageRefFor, readImageInfo } from '../media.ts';
 import { paths } from '../config.ts';
@@ -20,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import type { SendOptions, ThreadState } from '../runner.ts';
-import { fromMike } from './messages.ts';
+import { fromMike, oneLine } from './messages.ts';
 
 /** A page whose picture came out wrong, for its agent (docs/protocol/events.md, "Design reviews"). */
 export type ReviewPageProblem = { option: string; shot: number; problem: PageProblem; error?: string };
@@ -187,12 +188,64 @@ export const reviewsPart = {
   // Decide later. A single question under a tab name is an ordinary review
   // (the apps draw it as one): left out here, one from 17 Dec 2026 settled in
   // the thread held it in the Inbox for five days, over a booked check-in.
-  supersedeReviews(this: Runner, st: ThreadState, text: string, opts: SendOptions): void {
+  // `turnId`: the message's, so its agent hears of them with it (withClosedReviews).
+  supersedeReviews(this: Runner, st: ThreadState, text: string, opts: SendOptions, turnId: string): void {
     if (!fromMike(text, opts)) return;
     for (const review of st.rec.reviews ?? []) {
       if (review.status !== 'pending' || staysOpen(review, st.rec.reviews ?? [])) continue;
-      this.persistReview(st, {...review, status: 'superseded', revision: review.revision + 1, updatedAt: this.isoNow()});
+      this.persistReview(st, {...review, status: 'superseded', revision: review.revision + 1, updatedAt: this.isoNow()}, st.rec.queue, false, undefined, turnId);
     }
+    if (opts.editOf) this.retellClosedReviews(st, opts.editOf, turnId);
+  },
+
+  // A message as it goes to its agent, with the reviews it says were closed
+  // (closedReviewsNote): the ones it closed, and any its agent may not have
+  // heard of yet (heardClosedReviews). Not those a message of this turn has
+  // said and isn't answered yet, or of one still in the queue, or of a saved
+  // one that goes in front of this (withInterruptedMessages, withUnheard): it
+  // says so itself.
+  withClosedReviews(this: Runner, st: ThreadState, msg: QueuedSend): QueuedSend {
+    const { rec, rt } = st;
+    if (!rec.closedReviews?.length || !fromMike(msg.text, msg) || msg.reviewId || this.commandPlan(st, msg.text)) return msg;
+    const queued = new Set(rec.queue.map(q => q.turnId));
+    const saved = [...(rec.interruptedMessages ?? []), ...(rec.unheard ?? []).map(u => u.seq)].filter(seq => !cutOut(rec, seq));
+    const said = [...(rt.turn?.closedSaid?.values() ?? []), ...saved.flatMap(seq => this.store.log(rec.id).read(seq, seq)).map(e => closedIn(e).map(r => r.id))].flat();
+    const closed = rec.closedReviews.filter(r => !queued.has(r.by) && !said.includes(r.id));
+    return closed.length ? {...msg, closedReviews: closed.map(({id, title}) => ({id, title}))} : msg;
+  },
+
+  // The CLI has this message, whose notes (closedReviewsNote) name these.
+  saidClosedReviews(this: Runner, st: ThreadState, { id, text }: UserInput): void {
+    const { rec, rt: { turn } } = st;
+    const notes = text.split(NOTE).slice(1).map(s => s.split(']', 1)[0]);
+    const said = (rec.closedReviews ?? []).filter(r => notes.some(n => n.includes(`" (${r.id})`))).map(r => r.id);
+    if (turn && id && said.length) (turn.closedSaid ??= new Map()).set(id, said);
+  },
+
+  // A CLI's turn is over, with the messages it `named` as answered: if it
+  // completed, its agent has what they said. Any other may never have been read
+  // (a slash command, a start Codex refused, one the CLI dropped), or its
+  // thread goes on in another login's session: his next message says it again.
+  heardClosedReviews(this: Runner, st: ThreadState, r: TurnResult, named: string[]): void {
+    const { rec, rt: { turn } } = st;
+    for (const id of named) {
+      const said = turn?.closedSaid?.get(id);
+      if (!said) continue;
+      turn?.closedSaid?.delete(id);
+      if (r.outcome !== 'completed' || r.unreceived?.includes(id)) continue;
+      rec.closedReviews = rec.closedReviews?.filter(c => !said.includes(c.id));
+      this.markDirty(st);
+    }
+  },
+
+  // An edit cut its session back to before this row: with the new message
+  // (`by`), its agent hears again of what the rows since said was closed, but
+  // not of a review made in them.
+  retellClosedReviews(this: Runner, st: ThreadState, editOf: number, by: string): void {
+    const rows = this.store.log(st.rec.id).read(editOf, st.rec.lastSeq);
+    const made = new Set(rows.flatMap(e => (e.type === 'review.updated' && e.review?.revision === 0 ? [e.review.id] : [])));
+    const closed = [...rows.flatMap(closedIn).map(r => ({...r, by})), ...(st.rec.closedReviews ?? [])];
+    st.rec.closedReviews = [...new Map(closed.map(r => [r.id, r])).values()].filter(r => !made.has(r.id));
   },
 
   // A reply's pictures, copied in beside the review's own (reviews/<id>/reply)
@@ -305,13 +358,15 @@ export const reviewsPart = {
     if (!Number.isSafeInteger(revision) || review.revision !== revision) throw new RpcError(ErrorCode.badParams, 'This review changed. Reload it before saving or sending your answer.');
   },
 
-  persistReview(this: Runner, st: ThreadState, review: DesignReview, queue = st.rec.queue, wake = false, deferred?: DesignReview): void {
+  persistReview(this: Runner, st: ThreadState, review: DesignReview, queue = st.rec.queue, wake = false, deferred?: DesignReview, closedBy?: string): void {
     const previous = st.rec.reviews ?? [];
     const reviews = previous.some(r => r.id === review.id)
       ? previous.map(r => r.id === review.id ? review : r)
       : [...previous, review];
     if (deferred) reviews.push(deferred);
     const next = {...st.rec, reviews, queue};
+    // In the same write, so a crash can't leave one closed and its agent never told.
+    if (closedBy) next.closedReviews = [...(next.closedReviews ?? []), {id: review.id, title: review.title, by: closedBy}];
     // Mike's answer brings it back from a snooze or the archive (place.ts).
     if (wake) parkRecord(next, {kind: 'reviewAnswered'}, this.clock.now());
     this.store.save(next);
@@ -392,6 +447,20 @@ export const reviewsPart = {
 };
 
 export type ReviewsPart = RunnerPart<typeof reviewsPart>;
+
+const closedIn = (e: PersistedEvent): ReturnType<typeof closedReviewsOf> => (e.type === 'user.message' ? closedReviewsOf(e.closedReviews) : []);
+
+// For the front of a message of Mike's (forAgent), so the agent knows what
+// closed with it: one nobody told said for hours that its comparison "remains
+// open", after his "Are you still going?" had closed it (1 Jan 2027).
+// No [ ] from a title: it could hold a [Picture 1], which would put the
+// message's picture here, or end the note early (saidClosedReviews).
+const NOTE = "[Threadbear note: the user's message closed your review";
+export function closedReviewsNote(closed: ClosedReview[]): string {
+  const [s, them, it] = closed.length === 1 ? ['', 'it', 'it'] : ['s', 'them', 'one'];
+  const names = closed.map(r => `"${oneLine(r.title, 200).replaceAll('[', '(').replaceAll(']', ')')}" (${r.id})`).join(' and ');
+  return `${NOTE}${s} ${names}, so they can't answer ${them} any more. If the message doesn't answer ${it} and you still need the decision, put it up again with show_options; don't call it open.]`;
+}
 
 // A client from before reply pictures (the frozen Swift app) sends a draft
 // without `images`: the pictures already saved stay, rather than going with

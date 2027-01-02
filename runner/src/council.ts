@@ -417,7 +417,7 @@ export function seatBrief(p: { question: string; copy: boolean; folder: string; 
     '## Measurement',
     'The cheapest test that would tell your design and the rival apart, and the result that would make you switch. If you ran it, give the command and what it printed.',
     ...(p.copy
-      ? [`If it can be scripted, end this section with the line \`### Script\` and ONE POSIX shell script in a fenced block. The chair may pick it to be run by a seat from another lab, with \`sh\` from the top of a fresh copy of this folder that has none of what you built or installed. So it must make or install whatever it needs, stay inside the folder it is run from, print the numbers last, each plainly labelled, measure both designs fairly, be under ${SCRIPT_CHARS.toLocaleString('en-US')} characters, and finish in under ${Math.round(COUNCIL_MEASURE_MS / 60_000)} minutes on a laptop.`]
+      ? [`If it can be scripted, end this section with the line \`### Script\` and ONE POSIX shell script in a fenced block. The chair may pick it to be run by a seat from another lab, with \`sh\` from the top of a fresh copy of this folder that has none of what you built or installed. So it must make or install whatever it needs, stay inside the folder it is run from, print the numbers last, each plainly labelled, measure both designs fairly, be under ${SCRIPT_CHARS.toLocaleString('en-US')} characters, finish in under ${Math.round(COUNCIL_MEASURE_MS / 60_000)} minutes on a laptop, and be ${LIGHT_ENOUGH}. Give it ${TRIED_LINE}.`]
       : []),
     '',
     `Say what you read and ran under the heading it supports. A reply without those four headings counts as no answer. ${READ_BY_RUNNER}`,
@@ -528,6 +528,13 @@ function sectionOf(text: string, heading: string, all: readonly string[]): strin
   return s ? `${s.sameLine}\n${text.slice(s.from, s.to)}`.trim() : '';
 }
 
+// Where the line that heads a script is: one that says only "Script", or
+// "Script (seat B)", before one that goes on, as "Script output from my
+// trial:" heads what it printed.
+function scriptHeading(text: string): number | undefined {
+  return (/^\s{0,3}(?:#{1,6}\s*|\*\*|__)?(?:\d+[.)]\s*)?Script(?:\*\*|__)?[ \t]*(?:[:(][^\n]*)?$/im.exec(text) ?? headingPattern('Script', 'im').exec(text))?.index;
+}
+
 // The script a seat gave with its round-1 answer, under `### Script` in
 // its Measurement: the first fenced block after that line. Only there: a
 // block of what a command printed is not a script. Writing it then saves
@@ -541,11 +548,9 @@ export function readSeatScript(answer: string | undefined): string | undefined {
 function findSeatScript(answer: string): Fenced | undefined {
   const section = sectionAt(answer, 'Measurement', SEAT_HEADINGS);
   if (!section) return undefined;
-  const re = /^\s{0,3}(?:#{1,6}\s*|\*\*|__)?Script\b[^\n]*$/gim;
-  re.lastIndex = section.from;
-  const at = re.exec(outsideFences(answer));
-  if (!at || at.index >= section.to) return undefined;
-  const block = fencedBlocks(answer).find((f) => f.from >= at.index && f.to <= section.to);
+  const at = scriptHeading(outsideFences(answer).slice(section.from, section.to));
+  if (at === undefined) return undefined;
+  const block = fencedBlocks(answer).find((f) => f.from >= section.from + at && f.to <= section.to);
   return block?.text.trim() ? block : undefined;
 }
 
@@ -628,7 +633,7 @@ export function pickBrief(c: CouncilRecord, minutes: number): string {
     ...(again ? [`The new checks named:\n${checks.map((x) => `Seat ${x.s.letter}:\n${fence(clip(x.check ?? '', 1500))}`).join('\n')}`, ''] : []),
     factsBlock(c.facts),
     '',
-    `The seat that proposed it writes it as one shell script, and a seat on another lab runs it in a fresh copy of this folder (no installed packages, no build output, nothing a seat built), with about ten minutes to run. Pick something that can really be run that way: a timing, a count, a test that passes or fails. You have about ${minutes} minutes.`,
+    `The seat that proposed it writes it as one shell script, and a seat on another lab runs it in a fresh copy of this folder (no installed packages, no build output, nothing a seat built), with about ten minutes to run. Pick something that can really be run that way: a timing, a count, a test that passes or fails, and ${LIGHT_ENOUGH}. You have about ${minutes} minutes.`,
     '',
     'Reply with exactly these headings, each on its own line starting with `### `:',
     '',
@@ -695,9 +700,9 @@ export function scriptBrief(e: CouncilEvidence, minutes: number): string {
     `What to measure:\n${fence(e.what)}`,
     `The pass mark, set before it runs:\n${fence(e.passMark)}`,
     '',
-    `Write it as ONE POSIX shell script. It is saved as ${f.script} at the top of a fresh copy of the folder and run there with \`sh ${f.script}\`. That copy has the folder's files as they were when the council began and nothing else: none of what you built, installed or changed in yours. So the script must make or install whatever it needs (other files it needs can be written from inside it), stay inside the folder it is run from, use the network only to install packages, delete nothing but files it made itself, be under ${most} characters (a longer one is sent back), and finish in under ${minutes} minutes on a laptop. Have it print the numbers the pass mark speaks of last, each plainly labelled, and measure both sides fairly: the seat that runs it is the one the result could hurt.`,
+    `Write it as ONE POSIX shell script. It is saved as ${f.script} at the top of a fresh copy of the folder and run there with \`sh ${f.script}\`. That copy has the folder's files as they were when the council began and nothing else: none of what you built, installed or changed in yours. So the script must make or install whatever it needs (other files it needs can be written from inside it), stay inside the folder it is run from, use the network only to install packages, delete nothing but files it made itself, be under ${most} characters (a longer one is sent back), finish in under ${minutes} minutes on a laptop, and be ${LIGHT_ENOUGH}. Have it print the numbers the pass mark speaks of last, each plainly labelled, and measure both sides fairly: the seat that runs it is the one the result could hurt.`,
     '',
-    `Try it in your own copy first if you have time (about ${minutes} minutes). Then reply with the heading \`## Script\` and the whole script in one fenced code block. Nothing else is read.`,
+    `Try it in your own copy first if you have time (about ${minutes} minutes). Give it ${TRIED_LINE}, for the seat that runs it. Then reply with the heading \`## Script\` and the whole script in one fenced code block. Nothing else is read.`,
   ]);
 }
 
@@ -705,16 +710,34 @@ export function scriptBrief(e: CouncilEvidence, minutes: number): string {
 // whatever block the heading is itself in, else the first one anywhere.
 export function readScript(reply: string | undefined): string | undefined {
   const text = reply ?? '';
-  const at = headingPattern('Script', 'im').exec(text)?.index ?? 0;
+  const at = scriptHeading(text) ?? 0;
   const first = (from: string) => fencedBlocks(from).find((f) => f.text.trim())?.text;
   return first(text.slice(at)) ?? first(text);
+}
+
+// A script runs on the user's own computer, and every model asked about one
+// has the user's rules, so one the last of them would turn down is better
+// not picked or written.
+const LIGHT_ENOUGH = 'light enough for any rule you have about heavy work on this computer, going by how long it runs and how much it uses (the seat that runs it has the same rules)';
+// The seat that runs a script is told nothing else of what its author saw.
+// On 1 Jan 2027 one turned down a script as too heavy for the user's Mac that
+// its author had just run there in 56 seconds, and had said so beside the
+// code, where nothing read it. Inside the script it can't be lost, or go
+// with another one.
+const TRIED_LINE = "a comment near its top beginning `# Tried:` that says whether you ran it as it stands, how many seconds it took, what it used (cores, memory, downloads, builds) and what was already installed or built in your copy, but not what it found or what model you are";
+
+// The minutes a run really has: a late one is stopped with everything else
+// before the chair (setCouncilDeadline), and its seat is told that, not ten.
+export function measureMinutes(c: Pick<CouncilRecord, 'capAt'>, now: number): number {
+  const left = c.capAt ? Date.parse(c.capAt) - now : Infinity;
+  return Math.max(1, Math.floor(Math.min(COUNCIL_MEASURE_MS, left) / 60_000));
 }
 
 const SCRIPT_REMINDER = 'Your reply had no script in it: no fenced code block that opens and closes. Reply once more with the heading `## Script` and the whole shell script in one fenced code block. Don\'t do more work first.';
 
 function overlongReminder(chars: number): string {
   const most = SCRIPT_CHARS.toLocaleString('en-US');
-  return `Your script arrived whole, but it is ${chars.toLocaleString('en-US')} characters and the most that can be passed on is ${most}, so it can't be run yet. Reply once more with the heading \`## Script\` and a script under ${most} characters in one fenced code block that measures the same thing: generate test data and repeated code in the script rather than writing them out. Don't do more work first.`;
+  return `Your script arrived whole, but it is ${chars.toLocaleString('en-US')} characters and the most that can be passed on is ${most}, so it can't be run yet. Reply once more with the heading \`## Script\` and a script under ${most} characters in one fenced code block that measures the same thing: generate test data and repeated code in the script rather than writing them out. If you haven't run the new one, say so in its \`# Tried:\` comment. Don't do more work first.`;
 }
 
 // Whose council it is, for a seat asked to run something: only what the
@@ -750,7 +773,7 @@ export function measureBrief(p: { question: string; evidence: CouncilEvidence; f
     `What the chair asked to be measured:\n${fence(e.what)}`,
     `The pass mark it set before anything ran:\n${fence(e.passMark)}`,
     '',
-    `1. Read ${f.script} first. If it does something other than measure (reaches outside this folder, deletes something it didn't make, sends anything anywhere, or would take far longer than ${p.minutes} minutes), don't run it, and say why, naming the line. Two ordinary things are fine and no reason to refuse: installing packages with a package manager the usual way (it downloads them, and keeps its usual cache in the home folder), and removing files or folders the script itself made inside this copy.`,
+    `1. Read ${f.script} first. If it does something other than measure (reaches outside this folder, deletes something it didn't make, sends anything anywhere, or would take far longer than ${p.minutes} minutes), don't run it, and say why, naming the line. Two ordinary things are fine and no reason to refuse: installing packages with a package manager the usual way (it downloads them, and keeps its usual cache in the home folder), and removing files or folders the script itself made inside this copy. Its author was asked to say in a \`# Tried:\` comment near the top how long it took on this computer and what it used. That is a claim, so check it against what the script does, and what its installs and builds set off, which it may not have counted. One that says it wasn't tried, or has no such comment, is no reason to refuse by itself. Where a rule you have is about long or heavy work, go by how long this run takes and how much it uses: a light run of a minute or two is not heavy only because bigger runs of its kind are.`,
     `2. Otherwise run it exactly like this from ${p.folder}, so everything it prints is kept: \`sh ${f.script} > ${f.output} 2>&1\`. If it fails for a reason that is plainly a slip (a missing package, a wrong path), you may fix the slip and run it again the same way, and must say what you changed. Don't change what it measures. If your own permission checks block it, don't look for a way round them: say what was blocked and the reason given.`,
     `3. Don't commit, push or land anything, don't message or start other threads, and don't ask the user questions. You have about ${p.minutes} minutes, after which you are stopped.`,
     '',

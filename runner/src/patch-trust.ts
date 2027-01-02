@@ -90,8 +90,11 @@ function claudeScope(opts: ClaudeOptions): string {
   return opts.grants ? 'claude-grants\0' : 'claude\0';
 }
 
-// Hashes kept per folder: Claude settings and schedule checks.
-const HASHES_KEPT = 200;
+// Hashes kept per folder: Claude settings and schedule checks. The oldest go
+// first, used or not, so it's years' worth: 200 lasted this repo eight weeks,
+// then the daily canary's was dropped (1 Jan 2027). Moving one up as it's used
+// would have every check write this file, and could bring back one taken out.
+const HASHES_KEPT = 5000;
 
 // The per-folder list of approved hashes: Claude settings (CLAUDE_PREFIX)
 // and schedule checks (CHECK_PREFIX). A worktree.json's yes is the repo's

@@ -898,6 +898,8 @@ export type DesignReview = {
   response?: ReviewDraft;
   replyTurnId?: string;
 };
+// A review a message of Mike's closed, as its agent is told of it (runner/reviews.ts, closedReviewsNote).
+export type ClosedReview = Pick<DesignReview, 'id' | 'title'>;
 
 // A button an agent put in its reply (docs/protocol/events.md, "Reply buttons"):
 // pressing it starts a thread with the brief, sends a message to a
@@ -946,7 +948,7 @@ export type EventBody =
   | { type: 'button.updated'; button: ReplyButton }
   // origin is set only on messages the runner sent by itself (the resume
   // after a restart).
-  | { type: 'user.message'; text: string; images: ImageRef[]; videos?: ImageRef[]; origin?: MessageOrigin; notOwner?: true; wakeReason?: string; reply?: MailReply; scheduleId?: string; reviewId?: string; reviewResponse?: ReviewDraft; answers?: AskAnswer[]; editOf?: number; sentAs?: string }
+  | { type: 'user.message'; text: string; images: ImageRef[]; videos?: ImageRef[]; origin?: MessageOrigin; notOwner?: true; wakeReason?: string; reply?: MailReply; scheduleId?: string; reviewId?: string; reviewResponse?: ReviewDraft; closedReviews?: ClosedReview[]; answers?: AskAnswer[]; editOf?: number; sentAs?: string }
   // summary: the turn's summary, written by the runner from end_turn
   // givesWay: the turn's summary, with bullet replies off: any message of
   // the turn is the reply over it, however short

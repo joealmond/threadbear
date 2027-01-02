@@ -29,7 +29,7 @@ import { forTerminal } from '../src/terminal-text.ts';
 import { untrustedGitRunSync } from '../src/safe-git.ts';
 
 type Ev = { seq: number; type: string; text?: string; outcome?: string; asks?: { action: string; options?: string[]; optionNotes?: string[] }[] };
-type Runner = { id: string; name: string; online: boolean };
+type Runner = { id: string; name: string; online: boolean; wakeUntil?: number; lastSeenAt?: string };
 type Login = { id: string; provider: string; signedOut?: boolean; planEnded?: boolean; models?: { id: string }[]; usage?: { blocked?: boolean; windows?: { remainingPercent?: number; resetsAt?: string }[] } };
 
 // A login's own refusal isn't Threadbear breaking. On 25 Nov every runner's
@@ -43,6 +43,13 @@ const LIMIT = /hit your (weekly|session|usage) limit|out of usage|usage limit|ca
 // This Mac's runner going away mid-run (see the retry up top).
 const CUT = /connection (closed \((1001|1006)\)|not open)/;
 const BLIP = /fetch failed|ECONNRESET|ETIMEDOUT|ENOTFOUND|EAI_AGAIN|socket hang up|aborted due to timeout/i;
+
+// A thread's request never wakes a sleeping Cloud (cloudControl.ts
+// requestsCompute), so a canary run by hand in a thread failed there on
+// 1 Jan 2027 and left a thread queued for its next start. The schedule's
+// own run is the user's, and does wake it. Up as the backend counts it.
+const IN_THREAD = Boolean(process.env.THREADBEAR_THREAD_ID);
+const UP_MS = 70_000;
 
 // Each turn's wait; two turns per runner, all runners at once, inside a schedule check's 5 minutes.
 const TURN_MS = 2 * 60_000;
@@ -112,6 +119,7 @@ async function run(): Promise<void> {
   await Promise.all(
     runners.map(async (r) => {
       if (!r.online) return say(true, `${r.name}: offline, skipped`);
+      if (IN_THREAD && r.wakeUntil && Date.now() - Date.parse(r.lastSeenAt ?? '') >= UP_MS) return say(true, `${r.name}: asleep, and a run from a thread can't wake it, skipped (the daily schedule's run does)`);
       await check(r).catch((e) => say(false, `${r.name}: ${(e as Error).message}`));
     }),
   );
